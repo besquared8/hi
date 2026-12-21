@@ -26,7 +26,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  background: linear-gradient(var(--sky), var(--snow) 70%) fixed var(--snow);
+  background: linear-gradient(var(--sky), #eef7fb 75%) fixed #eef7fb;
   color: var(--ink);
   font-family: var(--body);
   font-size: 16px;
@@ -136,7 +136,7 @@ div.opt { display: grid; place-items: center; }
 .side { border-left: 7px solid var(--ink); padding-left: 12px; }
 .side.a { border-color: var(--red); } .side.b { border-color: var(--green); }
 .timer { height: 10px; border-radius: 5px; background: #fff; border: 2px solid var(--ink); overflow: hidden; }
-.timer i { display: block; height: 100%; background: var(--gold); transform-origin: left; animation: drain linear forwards; }
+.timer i { display: block; height: 100%; background: repeating-linear-gradient(135deg, var(--red) 0 8px, #fff 8px 16px); transform-origin: left; animation: drain linear forwards; }
 @keyframes drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 .hero { text-align: center; padding: 22px 16px; }
@@ -159,11 +159,60 @@ div.opt { display: grid; place-items: center; }
 #hostbar .grow { flex: 1; min-width: 0; }
 #net { position: fixed; top: 22px; left: 0; right: 0; z-index: 4; text-align: center; background: var(--ink); color: #fff; font-size: 13px; padding: 4px; }
 [hidden] { display: none !important; }
-@media (prefers-reduced-motion: reduce) { .opt { transition: none; } .answer, #lights i { animation: none; } }
+textarea { min-height: 130px; line-height: 1.6; resize: vertical; }
+
+/* festive scenery */
+#hills { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; z-index: 0; pointer-events: none; overflow: hidden; }
+#hills::before, #hills::after { content: ""; position: absolute; bottom: -10px; background: #fff; border-radius: 50% 50% 0 0; border: 2.5px solid #b5d6e4; }
+#hills::before { left: -25%; width: 85%; height: 64px; }
+#hills::after { right: -30%; width: 95%; height: 46px; }
+#hills span { position: absolute; z-index: 1; line-height: 1; }
+#hills .t1 { left: 6%; bottom: 38px; font-size: 40px; }
+#hills .t2 { left: 20%; bottom: 44px; font-size: 26px; }
+#hills .sm { right: 8%; bottom: 26px; font-size: 36px; }
+#sleigh { position: fixed; top: 20px; left: 0; z-index: 0; pointer-events: none; font-size: 21px; opacity: .75; white-space: nowrap; animation: fly 18s linear infinite; }
+@keyframes fly { 0% { transform: translate(105vw, 10px); } 50% { transform: translate(20vw, 0); } 100% { transform: translate(-70vw, 10px); } }
+.bob { display: inline-block; animation: bob 1.8s ease-in-out infinite; }
+.wig { display: inline-block; animation: wig 1.4s ease-in-out infinite; transform-origin: 50% 90%; }
+.spin { display: inline-block; animation: spin 6s linear infinite; }
+@keyframes bob { 50% { transform: translateY(-8px); } }
+@keyframes wig { 0%, 100% { transform: rotate(-9deg); } 50% { transform: rotate(9deg); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.scene { display: flex; justify-content: center; align-items: flex-end; gap: 10px; line-height: 1; }
+.scene .big { font-size: 68px; } .scene .mid { font-size: 38px; }
+.candy { background: repeating-linear-gradient(135deg, var(--red) 0 10px, #fff 10px 20px); }
+h1 .hat { position: relative; }
+h1 .hat::before { content: "🎅"; position: absolute; left: -.55em; top: -.5em; font-size: .5em; transform: rotate(-18deg); }
+/* snow sitting on the answer slabs */
+.opt, .answer { position: relative; overflow: hidden; }
+.opt::before, .answer::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 13px; pointer-events: none;
+  background: radial-gradient(circle at 50% 0, rgba(255,255,255,.95) 9px, transparent 10px) 0 0 / 22px 13px repeat-x; }
+.card.gift { border-top-width: 12px; border-image: repeating-linear-gradient(135deg, var(--red) 0 10px, #fff 10px 20px) 12 / 12px 0 0 0; border-radius: 22px; }
+
+/* welcome greeting */
+#welcome { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgba(16, 70, 52, .93); overflow: auto; }
+#welcome .box { position: relative; width: 100%; max-width: 420px; background: var(--snow); border: 3px solid var(--ink); border-radius: 28px; box-shadow: 0 7px 0 var(--ink); padding: 26px 20px 22px; text-align: center; display: flex; flex-direction: column; gap: 12px; animation: pop .55s cubic-bezier(.2,1.5,.4,1); }
+#welcome .ribbon { position: absolute; left: 0; right: 0; top: 0; height: 14px; border-radius: 24px 24px 0 0; }
+#welcome h2 { font-size: 28px; color: var(--red); }
+#welcome .line { font-size: 17px; line-height: 1.6; word-break: keep-all; opacity: 0; animation: rise .7s ease-out forwards; }
+#welcome .who { font-family: var(--display); font-size: 19px; color: var(--green); opacity: 0; animation: rise .7s ease-out forwards; }
+#welcome button { opacity: 0; animation: rise .6s ease-out forwards; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+body.welcoming #fx { z-index: 11; }
+#welcome .float { position: absolute; font-size: 30px; line-height: 1; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .opt { transition: none; }
+  .answer, #lights i, .bob, .wig, .spin, #welcome .box { animation: none; }
+  #sleigh { display: none; }
+  #welcome .line, #welcome .who, #welcome button { animation: none; opacity: 1; }
+}
 </style>
 </head>
 <body>
+<div id="hills" aria-hidden="true"><span class="t1">🎄</span><span class="t2">🎄</span><span class="sm wig">⛄</span></div>
+<div id="sleigh" aria-hidden="true">🦌🦌🛷</div>
 <canvas id="fx" aria-hidden="true"></canvas>
+<div id="welcome" role="dialog" aria-modal="true" aria-label="환영 인사" hidden></div>
 <div id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 <div id="net" hidden>연결이 끊겼어요. 다시 연결하는 중…</div>
 <main id="app">
@@ -172,6 +221,12 @@ div.opt { display: grid; place-items: center; }
     <h2>🎁 문제 준비</h2>
     <p class="muted small">신규전입자마다 문제의 두 선택지를 적고, <b>정답 쪽의 ✓</b>를 눌러 주세요. 입력한 내용은 이 휴대폰에 저장돼서 방을 새로 만들어도 그대로 남아 있어요. 정답은 공개 전까지 다른 사람에게 보이지 않아요.</p>
     <div id="cfg" class="stack" style="gap:20px"></div>
+    <div class="stack" style="gap:8px;border-top:2px dashed #c9d6d1;padding-top:14px">
+      <label for="welcome_text" class="secname">💌 입장 환영 인사</label>
+      <p class="small muted">방에 들어오면 한 번 보여 줘요. 맨 위에는 "○○ 님, 메리 크리스마스!"가, 신규전입자에게는 환영 한마디가 자동으로 붙어요.</p>
+      <textarea id="welcome_text" maxlength="300" aria-label="입장 환영 인사"></textarea>
+      <button class="ghost mini" style="align-self:flex-start" data-act="wprev">미리 보기</button>
+    </div>
     <div class="stack" style="gap:8px;border-top:2px dashed #c9d6d1;padding-top:14px">
       <button class="ghost mini" style="align-self:flex-start" data-act="xfer">📱 다른 기기에서 진행하기</button>
       <p class="small muted" id="xhelp" hidden>진행자 링크를 복사했어요. 이 링크를 나에게 보내고 휴대폰에서 열면, 문제와 정답이 그대로 옮겨지고 그 휴대폰이 진행자가 돼요. <b>정답이 들어 있으니 다른 사람에게는 보내지 마세요.</b></p>
@@ -205,6 +260,7 @@ const DEFAULT_CFG = [
   { name: '윤서진', text: ['물냉면 vs 비빔냉면', '민트초코 좋아 vs 민트초코 절대 안 돼', '회식은 1차로 깔끔하게 vs 온 김에 3차까지', '강아지 vs 고양이', '눈 오는 날 눈사람 만들기 vs 눈 오는 날 이불 속에 있기'] },
   { name: '최예성', text: ['치킨은 후라이드 vs 치킨은 양념', '연봉 2배에 주 6일 근무 vs 연봉 그대로 주 4일 근무', '여행 가면 맛집 탐방 vs 여행 가면 관광지 탐방', '노래방에서 마이크 잡기 vs 노래방에서 탬버린 치기', '붕어빵은 팥 vs 붕어빵은 슈크림'] },
 ].map(c => ({ name: c.name, qs: c.text.map(l => { const [a, b] = l.split(' vs '); return { a, b, ans: null }; }) }));
+const DEFAULT_WELCOME = '올 한 해도 정말 수고 많으셨어요.\n우리 팀이 처음 함께하는 연말 회식이에요.\n오늘만큼은 일 얘기는 잠시 내려놓고,\n서로를 조금 더 알아가는 따뜻한 시간이 되길 바라요.';
 const EMO = ['🎅', '🦌', '⛄', '🎄', '🎁', '🔔', '🍪', '🧦', '🤶', '🧣', '🕯️', '🍊', '🧤', '🐧'];
 
 // ---------- tiny helpers ----------
@@ -251,7 +307,7 @@ function hostCreate() {
   H = {
     room: String(Math.floor(1000 + Math.random() * 9000)), b: 0, v: 0, hostId: me.pid,
     phase: 'lobby', players: [], kicked: [], cfg: (store.get('bq_cfg') || {}).cfg || JSON.parse(JSON.stringify(DEFAULT_CFG)),
-    forceSeen: {}, sections: [], si: 0, qi: 0, secs: (store.get('bq_cfg') || {}).secs || 6, answers: {}, times: {}, stats: {}, revealAt: 0, qStart: 0,
+    welcome: (store.get('bq_cfg') || {}).welcome ?? DEFAULT_WELCOME, forceSeen: {}, sections: [], si: 0, qi: 0, secs: (store.get('bq_cfg') || {}).secs || 6, answers: {}, times: {}, stats: {}, revealAt: 0, qStart: 0,
   };
   hostAddPlayer(me.pid, me.name);
   fb().ref('rooms/' + H.room).remove();
@@ -264,6 +320,7 @@ function saveRemote() {
   clearTimeout(xTimer);
   xTimer = setTimeout(() => { if (H) saveRef(H.xkey).set({ j: JSON.stringify(H) }); }, 400);
 }
+const saveNow = () => { clearTimeout(xTimer); if (H) saveRef(H.xkey).set({ j: JSON.stringify(H) }); };
 const parseSave = snap => { try { return JSON.parse(snap.val().j); } catch { return null; } };
 function hostResume(saved) {
   const open = () => { H = saved; const p = H.players.find(p => p.id === me.pid); if (p) me.name = p.name; hostOpen(); history.replaceState(null, '', '#' + room); };
@@ -304,6 +361,7 @@ function hostOpen() {
   renderEditor();
   $('spec').checked = !!(H.players.find(p => p.id === me.pid) || {}).spec;
   $('secs').value = H.secs;
+  $('welcome_text').value = H.welcome = H.welcome ?? DEFAULT_WELCOME;
   connect(true);
   const sr = saveRef(H.xkey); refs.push(sr);
   sr.on('value', snap => { const r = parseSave(snap); if (H && r && r.dev !== devId && (r.claim || 0) > H.claim) hostStepDown(); });
@@ -322,7 +380,7 @@ function renderEditor() {
   </div>`).join('');
 }
 function saveCfg(now) {
-  store.set('bq_cfg', { cfg: H.cfg, secs: H.secs });
+  store.set('bq_cfg', { cfg: H.cfg, secs: H.secs, welcome: H.welcome });
   store.set('bq_host3', H);
   saveRemote();
   clearTimeout(pubTimer);
@@ -338,7 +396,7 @@ const hostSubject = sec => { const p = H.players.find(p => p.nc === sec.i); retu
 function hostPublic() {
   const s = {
     v: H.v, room: H.room, b: H.b, hostId: H.hostId, phase: H.phase,
-    players: H.players, kicked: H.kicked, stats: H.stats, secs: H.secs, si: H.si, qi: H.qi,
+    players: H.players, kicked: H.kicked, stats: H.stats, secs: H.secs, si: H.si, qi: H.qi, welcome: H.welcome,
   };
   if (H.phase === 'lobby') {
     s.slots = H.cfg.map((c, i) => ({ name: c.name, pid: hostSubject({ i }), n: c.qs.filter(qGood).length, bad: c.qs.filter(q => !qGood(q) && !qBlank(q)).length }));
@@ -555,8 +613,8 @@ function viewHome() {
   const saved = store.get('bq_host3');
   return `
     <header class="stack center" style="padding-top:12px;gap:8px">
-      <p style="font-size:56px;line-height:1" aria-hidden="true">🎄</p>
-      <h1>신규전입자<br><span class="red">밸런스 퀴즈</span></h1>
+      <div class="scene" aria-hidden="true"><span class="mid wig">🎁</span><span class="big bob">🎄</span><span class="mid wig" style="animation-delay:-.7s">⛄</span></div>
+      <h1><span class="hat">신</span>규전입자<br><span class="red">밸런스 퀴즈</span></h1>
       <p class="muted">새로 온 동료가 둘 중 무엇을 골랐을지 맞혀 보세요!</p>
     </header>
     ${notice ? `<p class="card small red">${esc(notice)}</p>` : ''}
@@ -677,7 +735,7 @@ function ranking() {
 function viewBoard() {
   const next = S.secn[S.si], mine = next.pid === me.pid;
   const hero = `<div class="card hero stack" style="gap:6px">
-      <p class="emoji" aria-hidden="true">🎁</p>
+      <p class="emoji" aria-hidden="true"><span class="wig">🎁</span></p>
       <p class="muted">${S.si === 0 ? '첫 번째 주인공' : '다음 주인공'}</p>
       <p class="who">${esc(next.name)}</p>
       <p class="small muted">${mine ? '내 차례예요! 내 문제에서는 점수를 얻지 않아요.' : `${next.n}문제 · ${H ? '준비되면 아래 버튼을 눌러 주세요' : '진행자가 시작하면 문제가 나와요'}`}</p>
@@ -695,6 +753,23 @@ function viewFinal() {
     ${ranking()}`;
 }
 
+function showWelcome() {
+  const p = S && player(me.pid), nc = p && isNc(p);
+  const lines = String((S && S.welcome) || DEFAULT_WELCOME).split('\n').map(l => l.trim()).filter(Boolean).slice(0, 8);
+  const d = i => `style="animation-delay:${(0.5 + i * 0.55).toFixed(2)}s"`;
+  const floats = [['❄️', 'left:-6px;top:70px', 'spin'], ['⭐', 'right:8px;top:54px', 'bob'], ['🔔', 'left:10px;bottom:84px', 'wig'], ['🎁', 'right:4px;bottom:96px', 'wig']];
+  $('welcome').innerHTML = `<div class="box">
+    <div class="ribbon candy"></div>
+    ${floats.map(f => `<span class="float ${f[2]}" style="${f[1]}" aria-hidden="true">${f[0]}</span>`).join('')}
+    <div class="scene" aria-hidden="true"><span class="mid wig">🦌</span><span class="big bob">🎄</span><span class="mid wig" style="animation-delay:-.7s">🎅</span></div>
+    <h2>${esc(p ? p.name : me.name)} 님,<br>메리 크리스마스!</h2>
+    ${lines.map((l, i) => `<p class="line" ${d(i)}>${esc(l)}</p>`).join('')}
+    ${nc ? `<p class="who" ${d(lines.length)}>그리고 우리 팀에 와 주셔서 고마워요.<br>오늘의 주인공이에요 ★</p>` : ''}
+    <button class="green wide" data-act="wclose" ${d(lines.length + (nc ? 1 : 0))}>퀴즈 하러 가기 🎁</button>
+  </div>`;
+  $('welcome').hidden = false; document.body.classList.add('welcoming');
+  fx.burst();
+}
 function render() {
   $('net').hidden = !room || online;
   let html, editor = false;
@@ -717,6 +792,7 @@ function render() {
   // keep typing in the home form intact across re-renders
   const keep = {}; for (const id of ['name', 'code']) if ($(id)) keep[id] = $(id).value;
   $('view').innerHTML = html;
+  if (room && S && S.players && S.players.some(p => p.id === me.pid) && store.get('bq_welcomed') !== room) { store.set('bq_welcomed', room); showWelcome(); }
   for (const id in keep) if ($(id)) $(id).value = keep[id];
   $('editor').hidden = !editor;
 
@@ -796,10 +872,13 @@ document.addEventListener('click', async e => {
   else if (act === 'resume') { const saved = store.get('bq_host3'); if (saved) hostResume(saved); }
   else if (act === 'xfer') {
     if (!H) return;
+    saveNow();
     const url = location.origin + location.pathname + location.search + '#host=' + H.xkey;
     $('xlink').textContent = url; $('xlink').hidden = false; $('xhelp').hidden = false;
     try { await navigator.clipboard.writeText(url); } catch { $('xhelp').firstChild.textContent = '아래 진행자 링크를 길게 눌러 복사하세요. 이 링크를 나에게 보내고 휴대폰에서 열면, 문제와 정답이 그대로 옮겨지고 그 휴대폰이 진행자가 돼요. '; }
   }
+  else if (act === 'wclose') { $('welcome').hidden = true; document.body.classList.remove('welcoming'); }
+  else if (act === 'wprev') showWelcome();
   else if (act === 'leave') leaveRoom();
   else if (act === 'rejoin') { force++; store.set('bq_force', force); sendJoin(); }
   else if (act === 'pick') pick(t.dataset.c);
@@ -831,12 +910,14 @@ $('editor').addEventListener('input', e => {
   const el = e.target, row = el.closest('.qrow');
   if (row) H.cfg[+row.dataset.i].qs[+row.dataset.j][el.dataset.f] = el.value;
   else if (el.id.startsWith('nc')) H.cfg[+el.id.slice(2)].name = el.value.trim().slice(0, 12) || '신규 ' + (+el.id.slice(2) + 1);
+  else if (el.id === 'welcome_text') H.welcome = el.value.slice(0, 300);
   else if (el.id === 'secs') H.secs = Math.min(60, Math.max(3, +el.value || 6));
   else if (el.id === 'spec') { H.players.find(p => p.id === me.pid).spec = el.checked; return saveCfg(true); }
   saveCfg(false);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'code') document.querySelector('[data-act=join]').click(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { armHostTimer(); sync(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { armHostTimer(); sync(); } else saveNow(); });
+addEventListener('pagehide', saveNow);
 
 // ================= BOOT =================
 (function boot() {
