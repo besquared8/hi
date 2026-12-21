@@ -72,7 +72,13 @@ input, textarea {
   width: 100%; font: inherit; color: var(--ink); background: #fff;
   border: 2px solid var(--ink); border-radius: 14px; padding: 12px 14px;
 }
-textarea { min-height: 150px; resize: vertical; line-height: 1.7; font-size: 15px; }
+.qrow { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 2px dashed #c9d6d1; border-radius: 16px; }
+.qrow .line { display: flex; gap: 8px; align-items: center; }
+.qrow input { padding: 10px 12px; }
+button.mark { flex: none; width: 42px; height: 42px; min-height: 0; padding: 0; border-radius: 50%; background: #fff; color: #c9d6d1; box-shadow: none; font-size: 20px; }
+button.mark.a.on { background: var(--red); color: #fff; } button.mark.b.on { background: var(--green); color: #fff; }
+button.mini { min-height: 34px; padding: 2px 12px; font-size: 15px; box-shadow: 0 2px 0 var(--ink); border-width: 2px; }
+.secname { font-family: var(--display); font-size: 20px; }
 button {
   font-family: var(--display); font-size: 19px; color: #fff; background: var(--red);
   border: 2.5px solid var(--ink); border-radius: 16px; padding: 12px 18px; min-height: 50px;
@@ -164,8 +170,9 @@ div.opt { display: grid; place-items: center; }
   <div id="view"></div>
   <section id="editor" class="card stack" hidden>
     <h2>🎁 문제 준비</h2>
-    <p class="muted small">신규전입자마다 한 줄에 한 문제씩 <b>A vs B</b>로 적어 주세요. 정답은 주인공이 자기 휴대폰에서 직접 고릅니다. 정답을 미리 정해 두려면 정답 앞에 <b>*</b>를 붙이세요. 예: <b>*짜장면 vs 짬뽕</b></p>
-    <div id="cfg" class="stack"></div>
+    <p class="muted small">신규전입자마다 문제의 두 선택지를 적고, <b>정답 쪽의 ✓</b>를 눌러 주세요. 입력한 내용은 이 휴대폰에 저장돼서 방을 새로 만들어도 그대로 남아 있어요. 정답은 공개 전까지 다른 사람에게 보이지 않아요.</p>
+    <div id="cfg" class="stack" style="gap:20px"></div>
+    <label class="row small" for="spec" style="flex-wrap:nowrap"><input id="spec" type="checkbox" style="width:22px;height:22px;flex:none"> 나는 진행만 하기 (정답을 아니까 퀴즈와 순위에서 빠지기)</label>
     <label class="row small" for="secs">정답 공개 후 다음 문제까지
       <input id="secs" type="number" inputmode="numeric" min="3" max="60" value="6" style="width:76px"> 초
     </label>
@@ -181,13 +188,13 @@ div.opt { display: grid; place-items: center; }
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const override = new URLSearchParams(location.search).get('broker'); // for local testing
 if (override) BROKERS.splice(0, BROKERS.length, override);
-const TOPIC = room => 'bq8-balance-quiz/v2/' + room;
+const TOPIC = room => 'bq8-balance-quiz/v3/' + room;
 const DEFAULT_CFG = [
   { name: '이민혁', text: ['짜장면 vs 짬뽕', '평생 여름만 vs 평생 겨울만', '아침형 인간 vs 올빼미형 인간', '계획 꽉 찬 여행 vs 발길 닿는 대로 여행', '크리스마스엔 집에서 귤 까먹기 vs 크리스마스엔 밖에서 놀기'] },
   { name: '노은혜', text: ['탕수육 부먹 vs 탕수육 찍먹', '산으로 휴가 vs 바다로 휴가', '전화로 얘기하기 vs 메신저로 얘기하기', '월요일 재택 vs 금요일 재택', '선물은 깜짝 선물 vs 선물은 갖고 싶은 걸 미리 말하기'] },
   { name: '윤서진', text: ['물냉면 vs 비빔냉면', '민트초코 좋아 vs 민트초코 절대 안 돼', '회식은 1차로 깔끔하게 vs 온 김에 3차까지', '강아지 vs 고양이', '눈 오는 날 눈사람 만들기 vs 눈 오는 날 이불 속에 있기'] },
   { name: '최예성', text: ['치킨은 후라이드 vs 치킨은 양념', '연봉 2배에 주 6일 근무 vs 연봉 그대로 주 4일 근무', '여행 가면 맛집 탐방 vs 여행 가면 관광지 탐방', '노래방에서 마이크 잡기 vs 노래방에서 탬버린 치기', '붕어빵은 팥 vs 붕어빵은 슈크림'] },
-].map(c => ({ name: c.name, text: c.text.join('\n') }));
+].map(c => ({ name: c.name, qs: c.text.map(l => { const [a, b] = l.split(' vs '); return { a, b, ans: null }; }) }));
 const EMO = ['🎅', '🦌', '⛄', '🎄', '🎁', '🔔', '🍪', '🧦', '🤶', '🧣', '🕯️', '🍊', '🧤', '🐧'];
 
 // ---------- tiny helpers ----------
@@ -200,18 +207,12 @@ const store = {
 };
 const rid = () => Math.random().toString(36).slice(2, 10);
 const norm = s => String(s).replace(/\s+/g, '');
-// "A vs B"; a leading * on one side marks a preset answer
-function parseQuestions(text) {
-  return text.split('\n').map(l => {
-    const m = l.split(/\s+vs\.?\s+/i);
-    if (m.length !== 2) return null;
-    let [a, b] = m.map(s => s.trim()), ans = null;
-    if (a.startsWith('*')) { ans = 'a'; a = a.slice(1).trim(); }
-    else if (b.startsWith('*')) { ans = 'b'; b = b.slice(1).trim(); }
-    return a && b ? { a: a.slice(0, 60), b: b.slice(0, 60), ans } : null;
-  }).filter(Boolean);
-}
-// fairness: everyone is ranked by accuracy over the questions they could answer, shown out of 100
+// a question is ready when both options are written and the answer is marked; fully empty rows are ignored
+const qGood = q => q.a.trim() && q.b.trim() && q.ans;
+const qBlank = q => !q.a.trim() && !q.b.trim();
+const avgT = st => st && st.k ? st.t / st.k : Infinity;
+// fairness: everyone is ranked by accuracy over the questions they could answer, shown out of 100;
+// ties go to whoever chose faster on average
 const pts = st => st && st.n ? Math.round(100 * st.c / st.n) : null;
 
 // ---------- identity ----------
@@ -236,20 +237,37 @@ function parseHash() {
 function hostCreate() {
   H = {
     room: String(Math.floor(1000 + Math.random() * 9000)), b: 0, v: 0, hostId: me.pid,
-    phase: 'lobby', players: [], kicked: [], cfg: JSON.parse(JSON.stringify(DEFAULT_CFG)),
-    sections: [], si: 0, qi: 0, secs: 6, answers: {}, stats: {}, revealAt: 0,
+    phase: 'lobby', players: [], kicked: [], cfg: (store.get('bq_cfg') || {}).cfg || JSON.parse(JSON.stringify(DEFAULT_CFG)),
+    sections: [], si: 0, qi: 0, secs: (store.get('bq_cfg') || {}).secs || 6, answers: {}, times: {}, stats: {}, revealAt: 0, qStart: 0,
   };
   hostAddPlayer(me.pid, me.name);
   hostOpen();
 }
 function hostOpen() {
   room = H.room;
-  $('cfg').innerHTML = H.cfg.map((c, i) => `<div class="stack" style="gap:6px"><input id="nc${i}" maxlength="12" value="${esc(c.name)}" aria-label="신규전입자 ${i + 1} 이름" style="font-family:var(--display);font-size:19px"><textarea id="q${i}" spellcheck="false" aria-label="${esc(c.name)} 문제">${esc(c.text)}</textarea></div>`).join('');
+  renderEditor();
+  $('spec').checked = !!(H.players.find(p => p.id === me.pid) || {}).spec;
   $('secs').value = H.secs;
   connect(H.b, true);
   hostPublish();
   armHostTimer();
   try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch {}
+}
+function renderEditor() {
+  $('cfg').innerHTML = H.cfg.map((c, i) => `<div class="stack" style="gap:8px">
+    <input id="nc${i}" class="secname" maxlength="12" value="${esc(c.name)}" aria-label="신규전입자 ${i + 1} 이름">
+    ${c.qs.map((q, j) => `<div class="qrow" data-i="${i}" data-j="${j}">
+      <div class="row spread"><span class="small muted">문제 ${j + 1}${q.ans || qBlank(q) ? '' : ' · <b class="red">정답을 골라 주세요</b>'}</span><button class="ghost mini" data-act="delq">삭제</button></div>
+      ${['a', 'b'].map(f => `<div class="line"><button class="mark ${f}${q.ans === f ? ' on' : ''}" data-act="mark" data-c="${f}" aria-pressed="${q.ans === f}" aria-label="선택지 ${f.toUpperCase()}를 정답으로">✓</button><input id="q${i}_${j}_${f}" data-f="${f}" maxlength="60" autocomplete="off" placeholder="선택지 ${f.toUpperCase()}" value="${esc(q[f])}"></div>`).join('')}
+    </div>`).join('')}
+    <button class="ghost mini" style="align-self:flex-start" data-act="addq" data-i="${i}">+ 문제 추가</button>
+  </div>`).join('');
+}
+function saveCfg(now) {
+  store.set('bq_cfg', { cfg: H.cfg, secs: H.secs });
+  store.set('bq_host3', H);
+  clearTimeout(pubTimer);
+  if (now) hostPublish(); else pubTimer = setTimeout(hostPublish, 600);
 }
 function hostAddPlayer(pid, name) {
   const p = { id: pid, name, nc: -1, e: EMO[H.players.length % EMO.length] };
@@ -264,27 +282,27 @@ function hostPublic() {
     players: H.players, kicked: H.kicked, stats: H.stats, secs: H.secs, si: H.si, qi: H.qi,
   };
   if (H.phase === 'lobby') {
-    s.slots = H.cfg.map((c, i) => { const qs = parseQuestions(c.text); return { name: c.name, pid: hostSubject({ i }), n: qs.length, preset: qs.every(q => q.ans) }; });
+    s.slots = H.cfg.map((c, i) => ({ name: c.name, pid: hostSubject({ i }), n: c.qs.filter(qGood).length, bad: c.qs.filter(q => !qGood(q) && !qBlank(q)).length }));
   } else {
     s.secn = H.sections.map(x => ({ name: x.name, n: x.qs.length, pid: hostSubject(x) }));
   }
   if (H.phase === 'question' || H.phase === 'reveal') {
     const sec = H.sections[H.si], q = sec.qs[H.qi], subj = hostSubject(sec), cur = H.answers[H.si + '-' + H.qi] || {};
-    s.q = { a: q.a, b: q.b }; s.subject = subj; s.live = !q.ans;
+    s.q = { a: q.a, b: q.b }; s.subject = subj;
     s.need = hostNeed(); s.done = s.need.filter(id => cur[id]);
-    if (H.phase === 'reveal') { s.picks = cur; s.ans = q.ans || cur[subj]; }
+    if (H.phase === 'reveal') { s.picks = cur; s.ans = q.ans; }
   }
   return s;
 }
-// who has to choose before the answer opens: every guesser, plus the subject when they set the answer live
+// who has to choose before the answer opens: everyone except the featured newcomer and a host who only runs the game
 function hostNeed() {
-  const sec = H.sections[H.si], q = sec.qs[H.qi], subj = hostSubject(sec);
-  return H.players.filter(p => p.id !== subj || !q.ans).map(p => p.id);
+  const subj = hostSubject(H.sections[H.si]);
+  return H.players.filter(p => p.id !== subj && !p.spec).map(p => p.id);
 }
 function hostPublish() {
   clearTimeout(pubTimer);
   H.v++;
-  store.set('bq_host2', H);
+  store.set('bq_host3', H);
   S = hostPublic();
   if (client) client.publish(TOPIC(room) + '/state', JSON.stringify(S), { qos: 1, retain: true });
   render();
@@ -304,6 +322,7 @@ function hostIn(pid, m) {
     const cur = H.answers[m.k] = H.answers[m.k] || {};
     if (cur[pid] === m.c) return;
     cur[pid] = m.c;
+    (H.times[m.k] = H.times[m.k] || {})[pid] = Date.now() - H.qStart;
     if (!hostCheckDone()) hostPublish();
   }
 }
@@ -315,27 +334,26 @@ function hostCheckDone() {
 }
 function hostStart() {
   H.secs = Math.min(60, Math.max(3, +$('secs').value || 6));
-  H.sections = H.cfg.map((c, i) => ({ i, name: c.name, qs: parseQuestions(c.text) }))
-    .filter(x => x.qs.length && (hostSubject(x) || x.qs.every(q => q.ans)));
+  if (H.cfg.some(c => c.qs.some(q => !qGood(q) && !qBlank(q)))) return;
+  H.sections = H.cfg.map((c, i) => ({ i, name: c.name, qs: c.qs.filter(qGood).map(q => ({ a: q.a.trim(), b: q.b.trim(), ans: q.ans })) })).filter(x => x.qs.length);
   if (!H.sections.length) return;
-  H.si = 0; H.qi = 0; H.answers = {}; H.stats = {};
+  H.si = 0; H.qi = 0; H.answers = {}; H.times = {}; H.stats = {};
   H.phase = 'board';
   hostPublish();
 }
 function hostBegin() {           // from the scoreboard into the next newcomer's questions
   if (H.phase !== 'board') return;
-  H.qi = 0; H.phase = 'question';
+  H.qi = 0; H.phase = 'question'; H.qStart = Date.now();
   hostPublish();
 }
 function hostReveal() {
-  const sec = H.sections[H.si], q = sec.qs[H.qi], subj = hostSubject(sec);
-  const cur = H.answers[H.si + '-' + H.qi] || {};
-  const ans = q.ans || cur[subj];
-  if (!ans) return hostNext();            // the subject never chose: skip, nobody scores
-  for (const p of H.players) {
-    if (p.id === subj) continue;          // the subject never scores on their own question
-    const st = H.stats[p.id] = H.stats[p.id] || { c: 0, n: 0 };
-    st.n++; if (cur[p.id] === ans) st.c++;
+  if (H.phase !== 'question') return;
+  const k = H.si + '-' + H.qi, q = H.sections[H.si].qs[H.qi];
+  const cur = H.answers[k] || {}, tm = H.times[k] || {};
+  for (const id of hostNeed()) {
+    const st = H.stats[id] = H.stats[id] || { c: 0, n: 0, t: 0, k: 0 };
+    st.n++; if (cur[id] === q.ans) st.c++;
+    if (cur[id]) { st.t += tm[id] || 0; st.k++; }
   }
   H.phase = 'reveal';
   H.revealAt = Date.now() + H.secs * 1000;
@@ -346,7 +364,7 @@ function hostNext() {
   clearTimeout(hostTimer);
   if (H.phase !== 'question' && H.phase !== 'reveal') return;
   H.qi++;
-  if (H.qi < H.sections[H.si].qs.length) H.phase = 'question';
+  if (H.qi < H.sections[H.si].qs.length) { H.phase = 'question'; H.qStart = Date.now(); }
   else hostEndSection();
   hostPublish();
 }
@@ -360,10 +378,8 @@ function armHostTimer() {
 }
 function hostRemove(pid) {
   if (pid === me.pid) return;
-  const wasSubject = H.phase === 'question' && hostSubject(H.sections[H.si]) === pid && !H.sections[H.si].qs[H.qi].ans;
   H.players = H.players.filter(p => p.id !== pid);
   H.kicked.push(pid);
-  if (wasSubject) { hostEndSection(); return hostPublish(); }
   if (!hostCheckDone()) hostPublish();
 }
 // lobby: tap a player to move them through the free newcomer slots, then back to none
@@ -377,13 +393,13 @@ function hostCycleNc(pid) {
 }
 function hostLobby() {
   clearTimeout(hostTimer);
-  H.phase = 'lobby'; H.si = 0; H.qi = 0; H.answers = {}; H.stats = {};
+  H.phase = 'lobby'; H.si = 0; H.qi = 0; H.answers = {}; H.times = {}; H.stats = {};
   hostPublish();
 }
 function hostClose() {
   clearTimeout(hostTimer);
   if (client) client.publish(TOPIC(room) + '/state', JSON.stringify({ phase: 'closed', room }), { qos: 1, retain: true });
-  store.del('bq_host2');
+  store.del('bq_host3');
   H = null; S = null; room = null;
   setTimeout(() => { disconnect(); history.replaceState(null, '', location.pathname + location.search); render(); }, 400);
 }
@@ -475,7 +491,7 @@ const isNc = p => p.nc >= 0;
 
 function viewHome() {
   const h = parseHash();
-  const saved = store.get('bq_host2');
+  const saved = store.get('bq_host3');
   return `
     <header class="stack center" style="padding-top:12px;gap:8px">
       <p style="font-size:56px;line-height:1" aria-hidden="true">🎄</p>
@@ -508,7 +524,7 @@ function chipList(ids, opt = {}) {
   return `<div class="chips">${ids.map(id => {
     const p = player(id); if (!p) return '';
     const cls = 'chip' + (isNc(p) ? ' nc' : '') + (opt.wait && opt.wait(id) ? ' wait' : '');
-    const label = p.e + ' ' + esc(p.name) + (id === me.pid ? ' (나)' : '');
+    const label = p.e + ' ' + esc(p.name) + (id === me.pid ? ' (나)' : '') + (p.spec ? ' · 진행' : '');
     if (opt.host) return `<span class="${cls}"><button data-act="nc" data-id="${esc(id)}">${label}</button>${id !== me.pid ? `<button class="x" data-act="kick" data-id="${esc(id)}" aria-label="${esc(p.name)} 내보내기">✕</button>` : ''}</span>`;
     return `<span class="${cls}">${label}</span>`;
   }).join('')}</div>`;
@@ -530,7 +546,7 @@ function viewLobby() {
     ${H ? `<p class="small muted" id="linktext" style="word-break:break-all" hidden>${esc(joinUrl())}</p>` : ''}
     <div class="card stack">
       <h2>🎄 오늘의 주인공</h2>
-      <div>${S.slots.map(s => { const p = s.pid && player(s.pid); const skip = !p && !(s.n && s.preset); return `<div class="slot"><span><b>${esc(s.name)}</b> <span class="small muted">· ${s.n}문제</span></span><span class="small ${p ? 'green' : 'muted'}">${p ? '입장 완료 ' + p.e : skip ? '아직 안 왔어요' : '정답 준비됨'}</span></div>`; }).join('')}</div>
+      <div>${S.slots.map(s => { const p = s.pid && player(s.pid); return `<div class="slot"><span><b>${esc(s.name)}</b> <span class="small muted">· ${s.n}문제</span></span><span class="small ${p ? 'green' : 'muted'}">${p ? '입장 완료 ' + p.e : '아직 안 왔어요'}</span></div>`; }).join('')}</div>
     </div>
     <div class="card stack">
       <h2>참가자 ${ids.length}명</h2>
@@ -552,8 +568,8 @@ function viewQuestion() {
   const opt = c => can
     ? `<button class="${cls(c)}" data-act="pick" data-c="${c}" aria-pressed="${my === c}">${esc(S.q[c])}</button>`
     : `<div class="opt ${c}">${esc(S.q[c])}</div>`;
-  const head = mine
-    ? (S.live ? ['이번 주인공은 나! 🎁', '내 진짜 선택을 골라 주세요. 이게 정답이 돼요 (내 점수와는 상관없어요)'] : ['이번 주인공은 나! 🎁', '다들 내 마음을 맞히는 중이에요. 편하게 구경하세요'])
+  const head = mine ? ['이번 주인공은 나! 🎁', '다들 내 마음을 맞히는 중이에요. 표정 관리하며 구경하세요 🤭']
+    : !can ? ['주인공 ★ ' + esc(sec.name), '진행자는 정답을 알고 있어서 구경만 해요']
     : ['주인공 ★ ' + esc(sec.name), esc(sec.name) + ' 님은 무엇을 골랐을까요?'];
   return `
     ${topBar()}
@@ -568,7 +584,7 @@ function viewQuestion() {
 function viewReveal() {
   const sec = S.secn[S.si], subj = S.subject, ans = S.ans, mine = subj === me.pid;
   const myPick = S.picks[me.pid];
-  const others = S.players.filter(p => p.id !== subj);
+  const others = S.players.filter(p => p.id !== subj && !p.spec);
   const right = others.filter(p => S.picks[p.id] === ans).length;
   const side = c => { const ids = others.filter(p => S.picks[p.id] === c).map(p => p.id); return `<div class="side ${c} stack" style="gap:6px"><p class="small"><b>${esc(S.q[c])}</b> · ${ids.length}명${c === ans ? ' <b class="red">정답!</b>' : ''}</p>${chipList(ids)}</div>`; };
   const elapsed = (Date.now() - (revealSeen[qkey()] || Date.now())) / 1000;
@@ -577,22 +593,22 @@ function viewReveal() {
     ${topBar()}
     <span class="tag">★ ${esc(sec.name)} 님의 선택은</span>
     <div class="answer ${ans}"><p class="display">${esc(S.q[ans])}</p></div>
-    <p class="verdict">${mine ? `${others.length}명 중 ${right}명이 맞혔어요!` : myPick === ans ? '<span class="green">정답! 🎉</span>' : myPick ? '<span class="red">아쉽다, 땡! 🙈</span>' : '선택하지 않았어요'}</p>
+    <p class="verdict">${mine || (player(me.pid) || {}).spec ? `${others.length}명 중 ${right}명이 맞혔어요!` : myPick === ans ? '<span class="green">정답! 🎉</span>' : myPick ? '<span class="red">아쉽다, 땡! 🙈</span>' : '선택하지 않았어요'}</p>
     <div class="card stack">${side('a')}${side('b')}</div>
     <div class="timer"><i style="animation-duration:${S.secs}s;animation-delay:-${Math.min(elapsed, S.secs).toFixed(2)}s"></i></div>
     <p class="small muted center">${last ? (S.si + 1 >= S.secn.length ? '곧 최종 순위가 나와요' : '곧 중간 집계가 나와요') : '곧 다음 문제로 넘어가요'}</p>`;
 }
 
 function ranking() {
-  const rows = S.players.map(p => ({ p, st: S.stats[p.id] || { c: 0, n: 0 }, s: pts(S.stats[p.id]) }))
-    .sort((x, y) => (y.s ?? -1) - (x.s ?? -1) || y.st.c - x.st.c);
+  const rows = S.players.filter(p => !p.spec).map(p => ({ p, st: S.stats[p.id] || { c: 0, n: 0 }, s: pts(S.stats[p.id]), t: avgT(S.stats[p.id]) }))
+    .sort((x, y) => (y.s ?? -1) - (x.s ?? -1) || x.t - y.t);
   let rank = 0, prev = null;
   return `<div class="card">${rows.map((r, i) => {
-    const key = r.s + '/' + r.st.c; if (key !== prev) { rank = i + 1; prev = key; }
+    const key = r.s + '/' + r.t.toFixed(1); if (key !== prev) { rank = i + 1; prev = key; }
     const medal = r.s === null ? '–' : ['🥇', '🥈', '🥉'][rank - 1] || rank;
-    return `<div class="rank${r.p.id === me.pid ? ' me' : ''}"><span class="n">${medal}</span><span>${r.p.e} ${esc(r.p.name)}${isNc(r.p) ? ' <span class="small red">★</span>' : ''}</span><span class="pts">${r.s === null ? '–' : r.s + '점'}<small>${r.st.n ? r.st.c + ' / ' + r.st.n + ' 정답' : '아직 푼 문제 없음'}</small></span></div>`;
+    return `<div class="rank${r.p.id === me.pid ? ' me' : ''}"><span class="n">${medal}</span><span>${r.p.e} ${esc(r.p.name)}${isNc(r.p) ? ' <span class="small red">★</span>' : ''}</span><span class="pts">${r.s === null ? '–' : r.s + '점'}<small>${r.st.n ? r.st.c + ' / ' + r.st.n + ' 정답' + (r.st.k ? ' · 평균 ' + (r.t / 1000).toFixed(1) + '초' : '') : '아직 푼 문제 없음'}</small></span></div>`;
   }).join('')}</div>
-  <p class="small muted">점수는 <b>내가 푼 문제 중 맞힌 비율</b>을 100점 만점으로 바꾼 값이에요. 신규전입자(★)는 자기 문제를 풀지 않아도 불리하지 않아요.</p>`;
+  <p class="small muted">점수는 <b>내가 푼 문제 중 맞힌 비율</b>을 100점 만점으로 바꾼 값이에요. 신규전입자(★)는 자기 문제를 풀지 않아도 불리하지 않아요. <b>동점이면 평균적으로 더 빨리 고른 사람</b>이 앞서요.</p>`;
 }
 
 function viewBoard() {
@@ -629,7 +645,7 @@ function render() {
   else if (S.phase === 'question') html = viewQuestion();
   else if (S.phase === 'reveal') {
     const k = qkey();
-    if (!revealSeen[k]) { revealSeen[k] = Date.now(); if (S.subject !== me.pid && S.picks[me.pid] === S.ans) fx.burst(); }
+    if (!revealSeen[k]) { revealSeen[k] = Date.now(); if (S.need.includes(me.pid) && S.picks[me.pid] === S.ans) fx.burst(); }
     html = viewReveal();
   }
   else { if (!revealSeen.final) { revealSeen.final = 1; fx.burst(); } html = viewFinal(); }
@@ -645,8 +661,9 @@ function render() {
   if (H) {
     let b = '';
     if (H.phase === 'lobby') {
-      const ok = S.slots.filter(s => s.n && (s.pid || s.preset)), qn = ok.reduce((n, s) => n + s.n, 0);
-      b = `<button class="grow green" data-act="start" ${ok.length && H.players.length > 1 ? '' : 'disabled'}>${H.players.length < 2 ? '참가자를 기다리는 중' : !ok.length ? '신규전입자를 기다리는 중' : `게임 시작 (${ok.length}명 · ${qn}문제)`}</button>`;
+      const n = S.slots.reduce((n, s) => n + s.n, 0), bad = S.slots.reduce((n, s) => n + s.bad, 0), secs = S.slots.filter(s => s.n).length;
+      const why = H.players.length < 2 ? '참가자를 기다리는 중' : bad ? `정답을 안 고른 문제 ${bad}개` : !n ? '문제를 입력해 주세요' : '';
+      b = `<button class="grow green" data-act="start" ${why ? 'disabled' : ''}>${why || `게임 시작 (${secs}명 · ${n}문제)`}</button>`;
     }
     else if (H.phase === 'board') b = `<button class="grow green" data-act="begin">${esc(S.secn[S.si].name)} 님 퀴즈 시작</button>`;
     else if (H.phase === 'question') b = `<span class="small muted grow">진행자</span><button class="ghost" data-act="force">지금 공개</button><button class="ghost" data-act="next">건너뛰기</button>`;
@@ -712,12 +729,21 @@ document.addEventListener('click', async e => {
     joinRoom(code, h && h.room === code ? h.b : 0);
   }
   else if (act === 'create') { if (needName()) { hostCreate(); history.replaceState(null, '', '#' + room); } }
-  else if (act === 'resume') { H = store.get('bq_host2'); if (H) { const p = H.players.find(p => p.id === me.pid); if (p) me.name = p.name; hostOpen(); history.replaceState(null, '', '#' + room); } }
+  else if (act === 'resume') { H = store.get('bq_host3'); if (H) { const p = H.players.find(p => p.id === me.pid); if (p) me.name = p.name; hostOpen(); history.replaceState(null, '', '#' + room); } }
   else if (act === 'leave') leaveRoom();
   else if (act === 'rejoin') send({ t: 'join', name: me.name, force: true });
   else if (act === 'pick') pick(t.dataset.c);
   else if (act === 'copy') { try { await navigator.clipboard.writeText(joinUrl()); t.textContent = '복사했어요!'; } catch { $('linktext').hidden = false; } }
   else if (!H) return;
+  else if (act === 'mark' || act === 'delq' || act === 'addq') {
+    if (H.phase !== 'lobby') return;
+    const row = t.closest('.qrow'), i = +(row ? row.dataset.i : t.dataset.i), qs = H.cfg[i].qs;
+    if (act === 'addq') qs.push({ a: '', b: '', ans: null });
+    else if (act === 'delq') qs.splice(+row.dataset.j, 1);
+    else { const q = qs[+row.dataset.j]; q.ans = q.ans === t.dataset.c ? null : t.dataset.c; }
+    renderEditor(); saveCfg(true);
+    if (act === 'addq') $('q' + i + '_' + (qs.length - 1) + '_a').focus();
+  }
   else if (act === 'nc') hostCycleNc(t.dataset.id);
   else if (act === 'kick') hostRemove(t.dataset.id);
   else if (act === 'start') hostStart();
@@ -730,12 +756,14 @@ document.addEventListener('click', async e => {
     else { closeArmed = Date.now(); t.textContent = '한 번 더!'; }
   }
 });
-$('editor').addEventListener('input', () => {
+$('editor').addEventListener('input', e => {
   if (!H || H.phase !== 'lobby') return;
-  H.cfg.forEach((c, i) => { c.name = $('nc' + i).value.trim().slice(0, 12) || '신규 ' + (i + 1); c.text = $('q' + i).value; });
-  H.secs = Math.min(60, Math.max(3, +$('secs').value || 6));
-  store.set('bq_host2', H);
-  clearTimeout(pubTimer); pubTimer = setTimeout(hostPublish, 600);
+  const el = e.target, row = el.closest('.qrow');
+  if (row) H.cfg[+row.dataset.i].qs[+row.dataset.j][el.dataset.f] = el.value;
+  else if (el.id.startsWith('nc')) H.cfg[+el.id.slice(2)].name = el.value.trim().slice(0, 12) || '신규 ' + (+el.id.slice(2) + 1);
+  else if (el.id === 'secs') H.secs = Math.min(60, Math.max(3, +el.value || 6));
+  else if (el.id === 'spec') { H.players.find(p => p.id === me.pid).spec = el.checked; return saveCfg(true); }
+  saveCfg(false);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'code') document.querySelector('[data-act=join]').click(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { armHostTimer(); sync(); } });
@@ -743,7 +771,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ar
 // ================= BOOT =================
 (function boot() {
   const h = parseHash();
-  const saved = store.get('bq_host2');
+  const saved = store.get('bq_host3');
   let joined = null; try { joined = sessionStorage.getItem('bq_joined'); } catch {}
   if (saved && saved.hostId === me.pid && h && h.room === saved.room) { H = saved; hostOpen(); }
   else if (h && joined === h.room && me.name) joinRoom(h.room, h.b);
