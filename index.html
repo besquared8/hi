@@ -334,6 +334,7 @@ function parseHash() {
 
 // ================= HOST =================
 function hostCreate() {
+  newIdentity();   // every new room gets a host identity no other device can already be using
   H = {
     room: String(Math.floor(1000 + Math.random() * 9000)), b: 0, v: 0, hostId: me.pid,
     phase: 'lobby', players: [], kicked: [], cfg: (store.get('bq_cfg') || {}).cfg || JSON.parse(JSON.stringify(DEFAULT_CFG)),
@@ -383,6 +384,10 @@ function hostTakeover(key) {
     if (!r || !r.room) { notice = '진행자 링크가 올바르지 않거나 방이 이미 닫혔어요.'; history.replaceState(null, '', location.pathname + location.search); return render(); }
     H = r;
     if (H.dev !== devId) H.claim = (H.claim || 0) + 1;   // a newer claim makes the previous device step down
+    if (me.pid !== H.hostId) {   // this device was in the room as a player: drop that entry for good
+      H.players = H.players.filter(q => q.id !== me.pid);
+      fb().ref('rooms/' + H.room + '/in/' + me.pid).remove();
+    }
     const p = H.players.find(p => p.id === H.hostId);
     me = { pid: H.hostId, name: p ? p.name : '진행자' }; store.set('bq_me', me);
     hostOpen(); history.replaceState(null, '', '#' + room);
@@ -405,6 +410,7 @@ function hostOpen() {
   $('secs').value = H.secs;
   $('welcome_text').value = H.welcome = H.welcome ?? DEFAULT_WELCOME;
   $('welcome_on').checked = H.welcomeOn !== false;
+  S = hostPublic();   // have something to draw before the first database callback arrives
   connect(true);
   const sr = saveRef(H.xkey); refs.push(sr);
   sr.on('value', snap => { const r = parseSave(snap); if (H && r && r.dev !== devId && (r.claim || 0) > H.claim) hostStepDown(); });
@@ -611,6 +617,7 @@ function connect(asHost) {
       let m = null; try { m = v && JSON.parse(v.j); } catch {}
       if (!m || m.room !== room) { if (!S) { misses = 1; render(); } return; }
       S = m;
+      if (S.hostId === me.pid) newIdentity();   // never share the host's identity while joining as a player
       if (S.phase === 'lobby') revealSeen = {};
       sync(); render();
     });
@@ -878,7 +885,7 @@ function render() {
 
   // host controls
   $('hostbar').hidden = !H;
-  if (H) {
+  if (H && S) {
     let b = '';
     if (H.phase === 'lobby') {
       const n = S.slots.reduce((n, s) => n + s.n, 0), bad = S.slots.reduce((n, s) => n + s.bad, 0), secs = S.slots.filter(s => s.n).length;
@@ -1000,7 +1007,20 @@ $('editor').addEventListener('input', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'code') document.querySelector('[data-act=join]').click(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { armHostTimer(); sync(); } else saveNow(); });
 addEventListener('pagehide', saveNow);
-addEventListener('hashchange', () => { const h = parseHash(); if (h && !room && $('code')) $('code').value = h.room; });
+addEventListener('hashchange', () => {
+  // a host link pasted into a tab that already has the game open
+  const hk = location.hash.match(/^#host=([a-z0-9]{12,})$/);
+  if (hk) { clearTimeout(hostTimer); disconnect(); H = null; S = null; room = null; $('welcome').hidden = true; document.body.classList.remove('welcoming'); return hostTakeover(hk[1]); }
+  const h = parseHash(); if (!h) return;
+  if (room && h.room !== room) {
+    // a link to another room opened in this tab: step out of the current room (a hosted room stays saved and can be resumed)
+    clearTimeout(hostTimer); if (H) saveNow(); disconnect(); H = null; S = null; room = null;
+    try { sessionStorage.removeItem('bq_joined'); } catch {}
+    $('welcome').hidden = true; document.body.classList.remove('welcoming');
+    render();
+  }
+  if (!room && $('code')) $('code').value = h.room;
+});
 
 // ================= BOOT =================
 (function boot() {
