@@ -214,16 +214,18 @@ h1 .hat::before { content: "🎅"; position: absolute; left: -.55em; top: -.5em;
 @keyframes podin { from { opacity: 0; transform: scale(.4) rotate(-8deg); } to { opacity: 1; transform: none; } }
 
 /* welcome greeting */
-#welcome { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgba(16, 70, 52, .93); overflow: auto; }
-#welcome .box { position: relative; width: 100%; max-width: 420px; background: var(--snow); border: 3px solid var(--ink); border-radius: 28px; box-shadow: 0 7px 0 var(--ink); padding: 26px 20px 22px; text-align: center; display: flex; flex-direction: column; gap: 12px; animation: pop .55s cubic-bezier(.2,1.5,.4,1); }
+/* layers: green backdrop (9) < snow and confetti (10) < the card (11), so nothing falls across the text */
+body.welcoming::before { content: ""; position: fixed; inset: 0; z-index: 9; background: rgba(16, 70, 52, .93); }
+#welcome { position: fixed; inset: 0; z-index: 11; display: grid; place-items: center; padding: 20px; overflow: auto; }
+#welcome .box { position: relative; width: 100%; max-width: 420px; background: var(--snow); border: 3px solid var(--ink); border-radius: 28px; box-shadow: 0 7px 0 var(--ink); padding: 34px 22px 26px; margin: 18px 0; text-align: center; display: flex; flex-direction: column; gap: 12px; animation: pop .55s cubic-bezier(.2,1.5,.4,1); }
 #welcome .ribbon { position: absolute; left: 0; right: 0; top: 0; height: 14px; border-radius: 24px 24px 0 0; }
 #welcome h2 { font-size: 28px; color: var(--red); }
-#welcome .line { font-size: 17px; line-height: 1.6; word-break: keep-all; opacity: 0; animation: rise .7s ease-out forwards; }
+#welcome .line { font-size: 17px; line-height: 1.55; text-wrap: balance; word-break: keep-all; opacity: 0; animation: rise .7s ease-out forwards; }
 #welcome .who { font-family: var(--display); font-size: 19px; color: var(--green); opacity: 0; animation: rise .7s ease-out forwards; }
 #welcome button { opacity: 0; animation: rise .6s ease-out forwards; }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-body.welcoming #fx { z-index: 11; }
-#welcome .float { position: absolute; font-size: 30px; line-height: 1; pointer-events: none; }
+body.welcoming #fx { z-index: 10; }
+#welcome .float { position: absolute; z-index: 1; font-size: 32px; line-height: 1; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .opt { transition: none; }
   .answer, #lights i, .bob, .wig, .spin, #welcome .box, .rise, .pod { animation: none; }
@@ -834,7 +836,8 @@ function showWelcome() {
   const p = S && player(me.pid), nc = p && isNc(p);
   const lines = String((S && S.welcome) || DEFAULT_WELCOME).split('\n').map(l => l.trim()).filter(Boolean).slice(0, 8);
   const d = i => `style="animation-delay:${(0.5 + i * 0.55).toFixed(2)}s"`;
-  const floats = [['❄️', 'left:-6px;top:70px', 'spin'], ['⭐', 'right:8px;top:54px', 'bob'], ['🔔', 'left:10px;bottom:84px', 'wig'], ['🎁', 'right:4px;bottom:96px', 'wig']];
+  // decorations hang off the card's corners so they never sit on the text
+  const floats = [['❄️', 'left:-12px;top:-14px', 'spin'], ['⭐', 'right:-10px;top:-16px', 'bob'], ['🔔', 'left:-12px;bottom:-14px', 'wig'], ['🎁', 'right:-12px;bottom:-14px', 'wig']];
   $('welcome').innerHTML = `<div class="box">
     <div class="ribbon candy"></div>
     ${floats.map(f => `<span class="float ${f[2]}" style="${f[1]}" aria-hidden="true">${f[0]}</span>`).join('')}
