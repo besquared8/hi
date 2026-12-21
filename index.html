@@ -189,6 +189,20 @@ h1 .hat::before { content: "🎅"; position: absolute; left: -.55em; top: -.5em;
   background: radial-gradient(circle at 50% 0, rgba(255,255,255,.95) 9px, transparent 10px) 0 0 / 22px 13px repeat-x; }
 .card.gift { border-top-width: 12px; border-image: repeating-linear-gradient(135deg, var(--red) 0 10px, #fff 10px 20px) 12 / 12px 0 0 0; border-radius: 22px; }
 
+/* final podium */
+.rise { animation: rise .7s ease-out both; }
+.drum { font-family: var(--display); font-size: 22px; color: var(--red); animation: gone .4s ease-in both; }
+@keyframes gone { to { opacity: 0; visibility: hidden; } }
+.podium { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; }
+.pod { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; background: #fff; border: 2.5px solid var(--ink); border-radius: 22px; box-shadow: 0 5px 0 var(--ink); padding: 12px 8px; animation: podin .7s cubic-bezier(.2,1.6,.4,1) both; word-break: keep-all; }
+.pod.p0 { grid-column: 1 / -1; background: #fff1c2; padding: 18px 12px; }
+.pod .medal { font-size: 30px; line-height: 1.1; font-family: var(--display); }
+.pod .pe { font-size: 34px; line-height: 1.1; }
+.pod b { font-family: var(--display); font-weight: 400; font-size: 20px; }
+.pod .ps { font-family: var(--display); font-size: 22px; color: var(--red); }
+.pod.p0 .medal { font-size: 44px; } .pod.p0 .pe { font-size: 46px; } .pod.p0 b { font-size: 30px; } .pod.p0 .ps { font-size: 30px; }
+@keyframes podin { from { opacity: 0; transform: scale(.4) rotate(-8deg); } to { opacity: 1; transform: none; } }
+
 /* welcome greeting */
 #welcome { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgba(16, 70, 52, .93); overflow: auto; }
 #welcome .box { position: relative; width: 100%; max-width: 420px; background: var(--snow); border: 3px solid var(--ink); border-radius: 28px; box-shadow: 0 7px 0 var(--ink); padding: 26px 20px 22px; text-align: center; display: flex; flex-direction: column; gap: 12px; animation: pop .55s cubic-bezier(.2,1.5,.4,1); }
@@ -202,7 +216,8 @@ body.welcoming #fx { z-index: 11; }
 #welcome .float { position: absolute; font-size: 30px; line-height: 1; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .opt { transition: none; }
-  .answer, #lights i, .bob, .wig, .spin, #welcome .box { animation: none; }
+  .answer, #lights i, .bob, .wig, .spin, #welcome .box, .rise, .pod { animation: none; }
+  .drum { display: none; }
   #sleigh { display: none; }
   #welcome .line, #welcome .who, #welcome button { animation: none; opacity: 1; }
 }
@@ -323,14 +338,26 @@ function saveRemote() {
 }
 const saveNow = () => { clearTimeout(xTimer); if (H) saveRef(H.xkey).set({ j: JSON.stringify(H) }); };
 const parseSave = snap => { try { return JSON.parse(snap.val().j); } catch { return null; } };
-function hostResume(saved) {
-  const open = () => { H = saved; const p = H.players.find(p => p.id === me.pid); if (p) me.name = p.name; hostOpen(); history.replaceState(null, '', '#' + room); };
+// after another device takes over as host, this one must stop sharing the host's player identity
+const newIdentity = () => { me = { pid: rid(), name: me.name }; store.set('bq_me', me); };
+function hostResume(saved, typedName) {
+  const open = () => {
+    H = saved;
+    const p = H.players.find(p => p.id === me.pid);
+    if (p && typedName && H.phase === 'lobby') p.name = typedName;   // the host retyped their name on the entry screen
+    if (p) { me.name = p.name; store.set('bq_me', me); }
+    hostOpen(); history.replaceState(null, '', '#' + room);
+  };
   if (!saved.xkey) return open();
   loading = true; render();
   saveRef(saved.xkey).once('value').then(snap => {
     loading = false;
     const r = parseSave(snap);
-    if (r && r.dev !== devId && (r.claim || 0) > (saved.claim || 0)) { store.del('bq_host3'); notice = '이 방은 다른 기기가 진행자를 넘겨받았어요.'; history.replaceState(null, '', location.pathname + location.search); render(); }
+    if (r && r.dev !== devId && (r.claim || 0) > (saved.claim || 0)) {
+      store.del('bq_host3'); newIdentity();
+      if (typedName) return joinRoom(saved.room);   // came here by pressing join: go in as an ordinary player
+      notice = '이 방은 다른 기기가 진행자를 넘겨받았어요.'; history.replaceState(null, '', location.pathname + location.search); render();
+    }
     else open();
   });
 }
@@ -349,7 +376,7 @@ function hostTakeover(key) {
 }
 function hostStepDown() {
   clearTimeout(hostTimer); clearTimeout(xTimer); clearTimeout(pubTimer);
-  store.del('bq_host3');
+  store.del('bq_host3'); newIdentity();
   H = null; S = null; room = null; disconnect();
   notice = '다른 기기가 진행자를 넘겨받았어요.';
   history.replaceState(null, '', location.pathname + location.search);
@@ -515,7 +542,7 @@ function hostCycleNc(pid) {
 }
 function hostLobby() {
   clearTimeout(hostTimer);
-  H.phase = 'lobby'; H.si = 0; H.qi = 0; H.answers = {}; H.times = {}; H.stats = {};
+  H.phase = 'lobby'; H.si = 0; H.qi = 0; H.answers = {}; H.times = {}; H.stats = {}; revealSeen = {};
   hostPublish();
 }
 function hostClose() {
@@ -722,12 +749,16 @@ function viewReveal() {
     <p class="small muted center">${last ? (S.si + 1 >= S.secn.length ? '곧 최종 순위가 나와요' : '곧 중간 집계가 나와요') : '곧 다음 문제로 넘어가요'}</p>`;
 }
 
-function ranking() {
+function rankRows() {
   const rows = S.players.filter(p => !p.spec).map(p => ({ p, st: S.stats[p.id] || { c: 0, n: 0 }, s: pts(S.stats[p.id]), t: avgT(S.stats[p.id]) }))
     .sort((x, y) => (y.s ?? -1) - (x.s ?? -1) || x.t - y.t);
   let rank = 0, prev = null;
-  return `<div class="card">${rows.map((r, i) => {
-    const key = r.s + '/' + r.t.toFixed(1); if (key !== prev) { rank = i + 1; prev = key; }
+  rows.forEach((r, i) => { const key = r.s + '/' + r.t.toFixed(1); if (key !== prev) { rank = i + 1; prev = key; } r.rank = rank; });
+  return rows;
+}
+function ranking(rows = rankRows(), attr = '') {
+  return `<div class="card" ${attr}>${rows.map(r => {
+    const rank = r.rank;
     const medal = r.s === null ? '–' : ['🥇', '🥈', '🥉'][rank - 1] || rank;
     return `<div class="rank${r.p.id === me.pid ? ' me' : ''}"><span class="n">${medal}</span><span>${r.p.e} ${esc(r.p.name)}${isNc(r.p) ? ' <span class="small red">★</span>' : ''}</span><span class="pts">${r.s === null ? '–' : r.s + '점'}<small>${r.st.n ? r.st.c + ' / ' + r.st.n + ' 정답' + (r.st.k ? ' · 평균 ' + (r.t / 1000).toFixed(1) + '초' : '') : '아직 푼 문제 없음'}</small></span></div>`;
   }).join('')}</div>
@@ -749,10 +780,24 @@ function viewBoard() {
     ${hero}`;
 }
 
+// final ranking: third place appears first, then second, then the winner, then the full list
+const FINAL_T = [8, 4.5, 1.5];   // seconds until 1st, 2nd, 3rd place appear
 function viewFinal() {
+  const rows = rankRows(), top = rows.filter(r => r.s !== null).slice(0, 3);
+  const el = (Date.now() - (revealSeen.finalAt || Date.now())) / 1000;
+  const d = t => `style="animation-delay:${(t - el).toFixed(2)}s"`;
+  const pod = (r, i) => `<div class="pod p${i}" ${d(FINAL_T[i])}>
+      <span class="medal">${['🥇', '🥈', '🥉'][r.rank - 1] || r.rank + '위'}</span>
+      <span class="pe ${i ? '' : 'bob'}">${i ? r.p.e : '👑'}</span>
+      <b>${r.p.e} ${esc(r.p.name)}${r.p.id === me.pid ? ' (나)' : ''}</b>
+      <span class="ps">${r.s}점</span>
+    </div>`;
   return `
-    <header class="stack center" style="gap:6px"><p style="font-size:56px;line-height:1" aria-hidden="true">🏆</p><h1>최종 순위</h1><p class="muted">모두 수고했어요, 메리 크리스마스! 🎄</p></header>
-    ${ranking()}`;
+    <header class="stack center" style="gap:6px"><p style="font-size:56px;line-height:1" aria-hidden="true"><span class="bob">🏆</span></p><h1>최종 순위</h1>
+      <p class="drum" ${d(FINAL_T[0])}><span class="wig">🥁</span> 두구두구두구…</p></header>
+    <div class="podium">${top.map(pod).join('')}</div>
+    <p class="muted center rise" ${d(FINAL_T[0] + 1)}>모두 수고했어요, 메리 크리스마스! 🎄</p>
+    ${ranking(rows, 'class="card rise" ' + d(FINAL_T[0] + 2)).replace('<div class="card" class="card rise"', '<div class="card rise"')}`;
 }
 
 function showWelcome() {
@@ -789,7 +834,7 @@ function render() {
     if (!revealSeen[k]) { revealSeen[k] = Date.now(); if (S.need.includes(me.pid) && S.picks[me.pid] === S.ans) fx.burst(); }
     html = viewReveal();
   }
-  else { if (!revealSeen.final) { revealSeen.final = 1; fx.burst(); } html = viewFinal(); }
+  else { if (!revealSeen.final) { revealSeen.final = 1; revealSeen.finalAt = Date.now(); FINAL_T.forEach(t => setTimeout(fx.burst, t * 1000)); } html = viewFinal(); }
 
   // keep typing in the home form intact across re-renders
   const keep = {}; for (const id of ['name', 'code']) if ($(id)) keep[id] = $(id).value;
@@ -867,8 +912,9 @@ document.addEventListener('click', async e => {
     if (!needName()) return;
     const code = $('code').value.trim();
     if (!/^\d{4}$/.test(code)) { $('err').textContent = '방 번호 4자리를 입력해 주세요.'; $('err').hidden = false; return; }
-    const h = parseHash();
-    joinRoom(code, h && h.room === code ? h.b : 0);
+    const saved = store.get('bq_host3');
+    if (saved && saved.room === code && saved.hostId === me.pid) return hostResume(saved, me.name);   // this device made that room
+    joinRoom(code);
   }
   else if (act === 'create') { if (needName()) { hostCreate(); history.replaceState(null, '', '#' + room); } }
   else if (act === 'resume') { const saved = store.get('bq_host3'); if (saved) hostResume(saved); }
@@ -921,6 +967,7 @@ $('editor').addEventListener('input', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'code') document.querySelector('[data-act=join]').click(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { armHostTimer(); sync(); } else saveNow(); });
 addEventListener('pagehide', saveNow);
+addEventListener('hashchange', () => { const h = parseHash(); if (h && !room && $('code')) $('code').value = h.room; });
 
 // ================= BOOT =================
 (function boot() {
