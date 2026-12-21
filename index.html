@@ -172,6 +172,11 @@ div.opt { display: grid; place-items: center; }
     <h2>🎁 문제 준비</h2>
     <p class="muted small">신규전입자마다 문제의 두 선택지를 적고, <b>정답 쪽의 ✓</b>를 눌러 주세요. 입력한 내용은 이 휴대폰에 저장돼서 방을 새로 만들어도 그대로 남아 있어요. 정답은 공개 전까지 다른 사람에게 보이지 않아요.</p>
     <div id="cfg" class="stack" style="gap:20px"></div>
+    <div class="stack" style="gap:8px;border-top:2px dashed #c9d6d1;padding-top:14px">
+      <button class="ghost mini" style="align-self:flex-start" data-act="xfer">📱 다른 기기에서 진행하기</button>
+      <p class="small muted" id="xhelp" hidden>진행자 링크를 복사했어요. 이 링크를 나에게 보내고 휴대폰에서 열면, 문제와 정답이 그대로 옮겨지고 그 휴대폰이 진행자가 돼요. <b>정답이 들어 있으니 다른 사람에게는 보내지 마세요.</b></p>
+      <p class="small" id="xlink" style="word-break:break-all" hidden></p>
+    </div>
     <label class="row small" for="spec" style="flex-wrap:nowrap"><input id="spec" type="checkbox" style="width:22px;height:22px;flex:none"> 나는 진행만 하기 (정답을 아니까 퀴즈와 순위에서 빠지기)</label>
     <label class="row small" for="secs">정답 공개 후 다음 문제까지
       <input id="secs" type="number" inputmode="numeric" min="3" max="60" value="6" style="width:76px"> 초
@@ -226,6 +231,8 @@ store.set('bq_me', me);
 
 // ---------- runtime ----------
 let db = null, refs = [], online = false;
+let devId = store.get('bq_dev') || rid() + rid(); store.set('bq_dev', devId);
+let loading = false, notice = '', xTimer = null;
 let force = store.get('bq_force') || 0;   // counts my 'let me back in' requests after being removed
 let room = null;
 let S = null;           // latest public state (what everyone renders)
@@ -250,12 +257,56 @@ function hostCreate() {
   fb().ref('rooms/' + H.room).remove();
   hostOpen();
 }
+// The host's full state (questions and answers included) is also kept in the database under a long secret key,
+// so the host can move to another device with a private link. Only one device is the host at a time.
+const saveRef = key => fb().ref('rooms/h_' + key + '/save');
+function saveRemote() {
+  clearTimeout(xTimer);
+  xTimer = setTimeout(() => { if (H) saveRef(H.xkey).set({ j: JSON.stringify(H) }); }, 400);
+}
+const parseSave = snap => { try { return JSON.parse(snap.val().j); } catch { return null; } };
+function hostResume(saved) {
+  const open = () => { H = saved; const p = H.players.find(p => p.id === me.pid); if (p) me.name = p.name; hostOpen(); history.replaceState(null, '', '#' + room); };
+  if (!saved.xkey) return open();
+  loading = true; render();
+  saveRef(saved.xkey).once('value').then(snap => {
+    loading = false;
+    const r = parseSave(snap);
+    if (r && r.dev !== devId && (r.claim || 0) > (saved.claim || 0)) { store.del('bq_host3'); notice = '이 방은 다른 기기가 진행자를 넘겨받았어요.'; history.replaceState(null, '', location.pathname + location.search); render(); }
+    else open();
+  });
+}
+function hostTakeover(key) {
+  loading = true; render();
+  saveRef(key).once('value').then(snap => {
+    loading = false;
+    const r = parseSave(snap);
+    if (!r || !r.room) { notice = '진행자 링크가 올바르지 않거나 방이 이미 닫혔어요.'; history.replaceState(null, '', location.pathname + location.search); return render(); }
+    H = r;
+    if (H.dev !== devId) H.claim = (H.claim || 0) + 1;   // a newer claim makes the previous device step down
+    const p = H.players.find(p => p.id === H.hostId);
+    me = { pid: H.hostId, name: p ? p.name : '진행자' }; store.set('bq_me', me);
+    hostOpen(); history.replaceState(null, '', '#' + room);
+  });
+}
+function hostStepDown() {
+  clearTimeout(hostTimer); clearTimeout(xTimer); clearTimeout(pubTimer);
+  store.del('bq_host3');
+  H = null; S = null; room = null; disconnect();
+  notice = '다른 기기가 진행자를 넘겨받았어요.';
+  history.replaceState(null, '', location.pathname + location.search);
+  render();
+}
 function hostOpen() {
   room = H.room;
+  H.xkey = H.xkey || rid() + rid() + rid();
+  H.dev = devId; H.claim = H.claim || 0;
   renderEditor();
   $('spec').checked = !!(H.players.find(p => p.id === me.pid) || {}).spec;
   $('secs').value = H.secs;
   connect(true);
+  const sr = saveRef(H.xkey); refs.push(sr);
+  sr.on('value', snap => { const r = parseSave(snap); if (H && r && r.dev !== devId && (r.claim || 0) > H.claim) hostStepDown(); });
   hostPublish();
   armHostTimer();
   try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch {}
@@ -273,6 +324,7 @@ function renderEditor() {
 function saveCfg(now) {
   store.set('bq_cfg', { cfg: H.cfg, secs: H.secs });
   store.set('bq_host3', H);
+  saveRemote();
   clearTimeout(pubTimer);
   if (now) hostPublish(); else pubTimer = setTimeout(hostPublish, 600);
 }
@@ -310,6 +362,7 @@ function hostPublish() {
   clearTimeout(pubTimer);
   H.v++;
   store.set('bq_host3', H);
+  saveRemote();
   S = hostPublic();
   roomRef('/state').set({ j: JSON.stringify(S) });
   render();
@@ -406,7 +459,8 @@ function hostLobby() {
   hostPublish();
 }
 function hostClose() {
-  clearTimeout(hostTimer);
+  clearTimeout(hostTimer); clearTimeout(xTimer);
+  saveRef(H.xkey).remove();
   roomRef('/state').set({ j: JSON.stringify({ phase: 'closed', room }) });
   store.del('bq_host3');
   H = null; S = null; room = null;
@@ -505,6 +559,7 @@ function viewHome() {
       <h1>신규전입자<br><span class="red">밸런스 퀴즈</span></h1>
       <p class="muted">새로 온 동료가 둘 중 무엇을 골랐을지 맞혀 보세요!</p>
     </header>
+    ${notice ? `<p class="card small red">${esc(notice)}</p>` : ''}
     <div class="card stack">
       <label for="name" class="small muted">내 이름 (실명으로 적어 주세요)</label>
       <input id="name" maxlength="12" autocomplete="off" enterkeyhint="next" placeholder="예: 김하늘" value="${esc(me.name)}">
@@ -643,7 +698,8 @@ function viewFinal() {
 function render() {
   $('net').hidden = !room || online;
   let html, editor = false;
-  if (!room) html = viewHome();
+  if (loading) html = `<div class="card stack center" style="margin-top:48px"><p style="font-size:48px;line-height:1" aria-hidden="true">🛷</p><h2>방을 불러오는 중…</h2></div>`;
+  else if (!room) html = viewHome();
   else if (!S) html = viewFinding();
   else if (S.phase === 'closed') html = `<div class="card stack center" style="margin-top:48px"><h2>진행자가 방을 닫았어요</h2><button class="ghost" data-act="leave">처음으로</button></div>`;
   else if (!H && S.kicked.includes(me.pid)) html = `<div class="card stack center" style="margin-top:48px"><h2>방에서 나왔어요</h2><button data-act="rejoin">다시 참가하기</button><button class="ghost" data-act="leave">처음으로</button></div>`;
@@ -737,7 +793,13 @@ document.addEventListener('click', async e => {
     joinRoom(code, h && h.room === code ? h.b : 0);
   }
   else if (act === 'create') { if (needName()) { hostCreate(); history.replaceState(null, '', '#' + room); } }
-  else if (act === 'resume') { H = store.get('bq_host3'); if (H) { const p = H.players.find(p => p.id === me.pid); if (p) me.name = p.name; hostOpen(); history.replaceState(null, '', '#' + room); } }
+  else if (act === 'resume') { const saved = store.get('bq_host3'); if (saved) hostResume(saved); }
+  else if (act === 'xfer') {
+    if (!H) return;
+    const url = location.origin + location.pathname + location.search + '#host=' + H.xkey;
+    $('xlink').textContent = url; $('xlink').hidden = false; $('xhelp').hidden = false;
+    try { await navigator.clipboard.writeText(url); } catch { $('xhelp').firstChild.textContent = '아래 진행자 링크를 길게 눌러 복사하세요. 이 링크를 나에게 보내고 휴대폰에서 열면, 문제와 정답이 그대로 옮겨지고 그 휴대폰이 진행자가 돼요. '; }
+  }
   else if (act === 'leave') leaveRoom();
   else if (act === 'rejoin') { force++; store.set('bq_force', force); sendJoin(); }
   else if (act === 'pick') pick(t.dataset.c);
@@ -781,7 +843,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ar
   const h = parseHash();
   const saved = store.get('bq_host3');
   let joined = null; try { joined = sessionStorage.getItem('bq_joined'); } catch {}
-  if (saved && saved.hostId === me.pid && h && h.room === saved.room) { H = saved; hostOpen(); }
+  const hk = location.hash.match(/^#host=([a-z0-9]{12,})$/);
+  if (hk) hostTakeover(hk[1]);
+  else if (saved && saved.hostId === me.pid && h && h.room === saved.room) hostResume(saved);
   else if (h && joined === h.room && me.name) joinRoom(h.room, h.b);
   else render();
 })();
