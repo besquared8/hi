@@ -189,7 +189,17 @@ h1 .hat::before { content: "🎅"; position: absolute; left: -.55em; top: -.5em;
   background: radial-gradient(circle at 50% 0, rgba(255,255,255,.95) 9px, transparent 10px) 0 0 / 22px 13px repeat-x; }
 .card.gift { border-top-width: 12px; border-image: repeating-linear-gradient(135deg, var(--red) 0 10px, #fff 10px 20px) 12 / 12px 0 0 0; border-radius: 22px; }
 
+/* last chance countdown */
+.last { background: var(--gold); border: 2.5px solid var(--ink); border-radius: 20px; box-shadow: 0 4px 0 var(--ink); padding: 10px 12px 6px; text-align: center; }
+.last p { font-family: var(--display); font-size: 18px; }
+.cdn { position: relative; height: 62px; }
+.cdn span { position: absolute; inset: 0; font-family: var(--display); font-size: 58px; line-height: 62px; color: var(--red); opacity: 0; animation: tickn 1s both; }
+@keyframes tickn { 0% { opacity: 0; transform: scale(1.9); } 18% { opacity: 1; transform: scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+
 /* final podium */
+.stage { display: grid; justify-items: center; } .stage > * { grid-area: 1 / 1; }
+.drum.tease { font-size: 28px; }
+.drum .rise { display: inline-block; }
 .rise { animation: rise .7s ease-out both; }
 .drum { font-family: var(--display); font-size: 22px; color: var(--red); animation: gone .4s ease-in both; }
 @keyframes gone { to { opacity: 0; visibility: hidden; } }
@@ -218,6 +228,7 @@ body.welcoming #fx { z-index: 11; }
   .opt { transition: none; }
   .answer, #lights i, .bob, .wig, .spin, #welcome .box, .rise, .pod { animation: none; }
   .drum { display: none; }
+  .cdn span { animation: none; } .cdn span:first-child { opacity: 1; }
   #sleigh { display: none; }
   #welcome .line, #welcome .who, #welcome button { animation: none; opacity: 1; }
 }
@@ -277,6 +288,7 @@ const DEFAULT_CFG = [
   { name: '최예성', text: ['치킨은 후라이드 vs 치킨은 양념', '연봉 2배에 주 6일 근무 vs 연봉 그대로 주 4일 근무', '여행 가면 맛집 탐방 vs 여행 가면 관광지 탐방', '노래방에서 마이크 잡기 vs 노래방에서 탬버린 치기', '붕어빵은 팥 vs 붕어빵은 슈크림'] },
 ].map(c => ({ name: c.name, qs: c.text.map(l => { const [a, b] = l.split(' vs '); return { a, b, ans: null }; }) }));
 const DEFAULT_WELCOME = '올 한 해도 정말 수고 많으셨어요.\n우리 팀이 처음 함께하는 연말 회식이에요.\n오늘만큼은 일 얘기는 잠시 내려놓고,\n서로를 조금 더 알아가는 따뜻한 시간이 되길 바라요.';
+const LAST_SECS = 3;   // once everyone has chosen, this many seconds remain to change an answer
 const EMO = ['🎅', '🦌', '⛄', '🎄', '🎁', '🔔', '🍪', '🧦', '🤶', '🧣', '🕯️', '🍊', '🧤', '🐧'];
 
 // ---------- tiny helpers ----------
@@ -436,6 +448,7 @@ function hostPublic() {
     const sec = H.sections[H.si], q = sec.qs[H.qi], subj = hostSubject(sec), cur = H.answers[H.si + '-' + H.qi] || {};
     s.q = { a: q.a, b: q.b }; s.subject = subj;
     s.need = hostNeed(); s.done = s.need.filter(id => cur[id]);
+    if (H.phase === 'question' && H.lockAt) s.cd = LAST_SECS;
     if (H.phase === 'reveal') { s.picks = cur; s.ans = q.ans; }
   }
   return s;
@@ -478,7 +491,11 @@ function hostIn(pid, m) {
 function hostCheckDone() {
   if (H.phase !== 'question') return false;
   const cur = H.answers[H.si + '-' + H.qi] || {}, need = hostNeed();
-  if (need.length && need.every(id => cur[id])) { hostReveal(); return true; }
+  if (need.length && need.every(id => cur[id]) && !H.lockAt) {   // everyone chose: last chance to change, then reveal
+    H.lockAt = Date.now() + LAST_SECS * 1000;
+    hostPublish(); armHostTimer();
+    return true;
+  }
   return false;
 }
 function hostStart() {
@@ -492,11 +509,12 @@ function hostStart() {
 }
 function hostBegin() {           // from the scoreboard into the next newcomer's questions
   if (H.phase !== 'board') return;
-  H.qi = 0; H.phase = 'question'; H.qStart = Date.now();
+  H.qi = 0; H.phase = 'question'; H.qStart = Date.now(); H.lockAt = 0;
   hostPublish();
 }
 function hostReveal() {
   if (H.phase !== 'question') return;
+  clearTimeout(hostTimer); H.lockAt = 0;
   const k = H.si + '-' + H.qi, q = H.sections[H.si].qs[H.qi];
   const cur = H.answers[k] || {}, tm = H.times[k] || {};
   for (const id of hostNeed()) {
@@ -513,7 +531,7 @@ function hostNext() {
   clearTimeout(hostTimer);
   if (H.phase !== 'question' && H.phase !== 'reveal') return;
   H.qi++;
-  if (H.qi < H.sections[H.si].qs.length) { H.phase = 'question'; H.qStart = Date.now(); }
+  if (H.qi < H.sections[H.si].qs.length) { H.phase = 'question'; H.qStart = Date.now(); H.lockAt = 0; }
   else hostEndSection();
   hostPublish();
 }
@@ -524,6 +542,7 @@ function hostEndSection() {
 function armHostTimer() {
   clearTimeout(hostTimer);
   if (H && H.phase === 'reveal') hostTimer = setTimeout(hostNext, Math.max(0, H.revealAt - Date.now()));
+  else if (H && H.phase === 'question' && H.lockAt) hostTimer = setTimeout(hostReveal, Math.max(0, H.lockAt - Date.now()));
 }
 function hostRemove(pid) {
   if (pid === me.pid) return;
@@ -724,11 +743,20 @@ function viewQuestion() {
   return `
     ${topBar()}
     <div class="stack" style="gap:6px"><span class="tag">${head[0]}</span><h2>${head[1]}</h2></div>
+    ${S.cd ? lastChance() : ''}
     <div class="vs">${opt('a')}${opt('b')}<span class="badge" aria-hidden="true">VS</span></div>
     <div class="card stack" style="gap:8px">
       <p class="small muted">${S.done.length} / ${S.need.length}명 선택 완료${my ? ' · 공개 전까지 바꿀 수 있어요' : ''}</p>
       ${chipList(S.need, { wait: id => !S.done.includes(id) })}
     </div>`;
+}
+
+function lastChance() {
+  const k = 'cd' + qkey();
+  if (!revealSeen[k]) revealSeen[k] = Date.now();
+  const el = (Date.now() - revealSeen[k]) / 1000;
+  const nums = Array.from({ length: S.cd }, (_, i) => `<span style="animation-delay:${(i - el).toFixed(2)}s">${S.cd - i}</span>`).join('');
+  return `<div class="last" role="status"><p>⏰ 모두 골랐어요! 바꿀 수 있는 마지막 기회</p><div class="cdn" aria-hidden="true">${nums}</div></div>`;
 }
 
 function viewReveal() {
@@ -781,7 +809,8 @@ function viewBoard() {
 }
 
 // final ranking: third place appears first, then second, then the winner, then the full list
-const FINAL_T = [8, 4.5, 1.5];   // seconds until 1st, 2nd, 3rd place appear
+const FINAL_T = [11.5, 4.5, 1.5];   // seconds until 1st, 2nd, 3rd place appear
+const TEASE_T = 6.5;                // when the wait for first place is announced
 function viewFinal() {
   const rows = rankRows(), top = rows.filter(r => r.s !== null).slice(0, 3);
   const el = (Date.now() - (revealSeen.finalAt || Date.now())) / 1000;
@@ -794,7 +823,8 @@ function viewFinal() {
     </div>`;
   return `
     <header class="stack center" style="gap:6px"><p style="font-size:56px;line-height:1" aria-hidden="true"><span class="bob">🏆</span></p><h1>최종 순위</h1>
-      <p class="drum" ${d(FINAL_T[0])}><span class="wig">🥁</span> 두구두구두구…</p></header>
+      <div class="stage"><p class="drum" ${d(TEASE_T)}><span class="wig">🥁</span> 두구두구두구…</p>
+      <p class="drum tease" ${d(FINAL_T[0])}><span class="rise" ${d(TEASE_T)}>대망의 1위는…? <span class="wig">🥁</span></span></p></div></header>
     <div class="podium">${top.map(pod).join('')}</div>
     <p class="muted center rise" ${d(FINAL_T[0] + 1)}>모두 수고했어요, 메리 크리스마스! 🎄</p>
     ${ranking(rows, 'class="card rise" ' + d(FINAL_T[0] + 2)).replace('<div class="card" class="card rise"', '<div class="card rise"')}`;
