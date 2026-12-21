@@ -180,20 +180,16 @@ div.opt { display: grid; place-items: center; }
 </main>
 <div id="hostbar" hidden><div class="in" id="hostbtns"></div></div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
 'use strict';
 // ---------- config ----------
-// Firebase Realtime Database carries the game between phones. This web config is meant to be public.
-const FB = {
-  apiKey: 'AIzaSyB0NeIsivSrsgA4QBmnQFT0W89krfDocTs',
-  authDomain: 'thehyundaiglobal-f39bc.firebaseapp.com',
-  databaseURL: 'https://thehyundaiglobal-f39bc-default-rtdb.asia-southeast1.firebasedatabase.app',
-  projectId: 'thehyundaiglobal-f39bc',
-  appId: '1:1014811736068:web:0cef375acccb1d17eddd51',
-};
+// The host and every player connect to all of these at once; the game works as long as one is reachable by both.
+const BROKERS = ['wss://mqtt.eclipseprojects.io/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const override = new URLSearchParams(location.search).get('broker'); // for local testing
+if (override) BROKERS.splice(0, BROKERS.length, override);
+const TOPIC = room => 'bq8-balance-quiz/v3/' + room;
 const DEFAULT_CFG = [
   { name: '이민혁', text: ['짜장면 vs 짬뽕', '평생 여름만 vs 평생 겨울만', '아침형 인간 vs 올빼미형 인간', '계획 꽉 찬 여행 vs 발길 닿는 대로 여행', '크리스마스엔 집에서 귤 까먹기 vs 크리스마스엔 밖에서 놀기'] },
   { name: '노은혜', text: ['탕수육 부먹 vs 탕수육 찍먹', '산으로 휴가 vs 바다로 휴가', '전화로 얘기하기 vs 메신저로 얘기하기', '월요일 재택 vs 금요일 재택', '선물은 깜짝 선물 vs 선물은 갖고 싶은 걸 미리 말하기'] },
@@ -225,8 +221,7 @@ let me = store.get('bq_me') || { pid: rid(), name: '' };
 store.set('bq_me', me);
 
 // ---------- runtime ----------
-let db = null, refs = [], online = false;
-let force = store.get('bq_force') || 0;   // counts my 'let me back in' requests after being removed
+let conns = [], online = false;   // one connection per relay
 let room = null;
 let S = null;           // latest public state (what everyone renders)
 let H = null;           // host-only authoritative state
@@ -244,10 +239,9 @@ function hostCreate() {
   H = {
     room: String(Math.floor(1000 + Math.random() * 9000)), b: 0, v: 0, hostId: me.pid,
     phase: 'lobby', players: [], kicked: [], cfg: (store.get('bq_cfg') || {}).cfg || JSON.parse(JSON.stringify(DEFAULT_CFG)),
-    forceSeen: {}, sections: [], si: 0, qi: 0, secs: (store.get('bq_cfg') || {}).secs || 6, answers: {}, times: {}, stats: {}, revealAt: 0, qStart: 0,
+    sections: [], si: 0, qi: 0, secs: (store.get('bq_cfg') || {}).secs || 6, answers: {}, times: {}, stats: {}, revealAt: 0, qStart: 0,
   };
   hostAddPlayer(me.pid, me.name);
-  fb().ref('rooms/' + H.room).remove();
   hostOpen();
 }
 function hostOpen() {
@@ -311,16 +305,14 @@ function hostPublish() {
   H.v++;
   store.set('bq_host3', H);
   S = hostPublic();
-  roomRef('/state').set({ j: JSON.stringify(S) });
+  pub('/state', S, true);
   render();
 }
 function hostIn(pid, m) {
   if (!H || !m) return;
   if (m.t === 'join') {
     const name = String(m.name || '').trim().slice(0, 12) || '이름없음';
-    H.forceSeen = H.forceSeen || {};
-    if (H.kicked.includes(pid)) { if (!(m.force > (H.forceSeen[pid] || 0))) return; H.kicked = H.kicked.filter(k => k !== pid); }
-    H.forceSeen[pid] = Math.max(H.forceSeen[pid] || 0, m.force || 0);
+    if (H.kicked.includes(pid)) { if (!m.force) return; H.kicked = H.kicked.filter(k => k !== pid); }
     const p = H.players.find(p => p.id === pid);
     if (p) { if (p.name === name) return; p.name = name; }
     else hostAddPlayer(pid, name);
@@ -407,68 +399,69 @@ function hostLobby() {
 }
 function hostClose() {
   clearTimeout(hostTimer);
-  roomRef('/state').set({ j: JSON.stringify({ phase: 'closed', room }) });
+  pub('/state', { phase: 'closed', room }, true);
   store.del('bq_host3');
   H = null; S = null; room = null;
   setTimeout(() => { disconnect(); history.replaceState(null, '', location.pathname + location.search); render(); }, 400);
 }
 
 // ================= NETWORK =================
-function fb() {
-  if (!db) {
-    firebase.initializeApp(FB);
-    db = firebase.database();
-    db.ref('.info/connected').on('value', snap => { online = !!snap.val(); render(); });
-  }
-  return db;
-}
-const roomRef = sub => fb().ref('rooms/' + room + sub);
 function disconnect() {
   clearTimeout(findTimer);
-  for (const r of refs) r.off();
-  refs = [];
+  for (const x of conns) { try { x.c.end(true); } catch {} }
+  conns = []; online = false;
+}
+function pub(sub, msg, retain) {
+  for (const x of conns) if (x.up) x.c.publish(TOPIC(room) + sub, JSON.stringify(msg), { qos: 1, retain: !!retain });
 }
 function connect(asHost) {
   disconnect();
-  if (asHost) {
-    // every player keeps their name and current answer under in/<id>; the host reads them all
-    const r = roomRef('/in'); refs.push(r);
-    r.on('value', snap => {
-      const all = snap.val() || {};
-      for (const pid in all) {
-        if (pid === me.pid || !H) continue;
-        const m = all[pid] || {};
-        if (m.join) hostIn(pid, { t: 'join', name: m.join.name, force: m.join.force });
-        if (m.ans) hostIn(pid, { t: 'ans', k: m.ans.k, c: m.ans.c });
+  conns = BROKERS.map(url => {
+    const x = { up: false };
+    const c = x.c = mqtt.connect(url, { clientId: 'bq_' + me.pid + '_' + rid(), keepalive: 20, reconnectPeriod: 2000, connectTimeout: 8000, clean: true });
+    const live = () => conns.includes(x);
+    c.on('connect', () => {
+      if (!live()) return;
+      x.up = true; online = true;
+      if (asHost) {
+        c.subscribe(TOPIC(room) + '/in/+', { qos: 1 });
+        if (S) c.publish(TOPIC(room) + '/state', JSON.stringify(S), { qos: 1, retain: true });
+      } else {
+        c.subscribe(TOPIC(room) + '/state', { qos: 1 });
+        sync();
       }
+      render();
     });
-  } else {
-    const r = roomRef('/state'); refs.push(r);
-    r.on('value', snap => {
-      const v = snap.val();
-      let m = null; try { m = v && JSON.parse(v.j); } catch {}
-      if (!m || m.room !== room) { if (!S) { misses = 1; render(); } return; }
+    c.on('close', () => { if (!live()) return; x.up = false; online = conns.some(y => y.up); render(); });
+    c.on('error', () => {});
+    c.on('message', (topic, payload) => {
+      if (!live()) return;
+      let m; try { m = JSON.parse(payload.toString()); } catch { return; }
+      if (asHost) return hostIn(topic.split('/').pop(), m);
+      if (!m || m.room !== room) return;
+      if (S && S.v !== undefined && m.v !== undefined && m.v <= S.v) return;   // same or older copy from another relay
+      clearTimeout(findTimer);
       S = m;
       if (S.phase === 'lobby') revealSeen = {};
       sync(); render();
     });
-    sendJoin();
-  }
+    return x;
+  });
+  if (!asHost) findTimer = setTimeout(() => { if (!S) { misses = 1; render(); } }, 8000);
 }
-const sendJoin = () => roomRef('/in/' + me.pid + '/join').set({ name: me.name, force });
 function send(m) {
   if (H) return hostIn(me.pid, m);
-  if (m.t === 'ans') roomRef('/in/' + me.pid + '/ans').set({ k: m.k, c: m.c });
+  pub('/in/' + me.pid, m);
 }
 const qkey = () => S.si + '-' + S.qi;
 // players: make sure the host knows about me and my current answer
 function sync() {
   if (H || !S || !online || S.phase === 'closed') return;
   const inRoom = S.players.some(p => p.id === me.pid);
-  if (!inRoom) { if (!S.kicked.includes(me.pid)) sendJoin(); return; }
+  if (!inRoom) { if (!S.kicked.includes(me.pid)) send({ t: 'join', name: me.name }); return; }
   if (S.phase === 'question' && choice.room === room && choice.k === qkey() && S.need.includes(me.pid) && !S.done.includes(me.pid)) send({ t: 'ans', k: choice.k, c: choice.c });
 }
-setInterval(sync, 3000);
+setInterval(sync, 2000);
 
 function joinRoom(code, b) {
   room = code; S = null; misses = 0;
@@ -523,7 +516,7 @@ function viewFinding() {
   return `<div class="card stack center" style="margin-top:48px">
     <p style="font-size:48px;line-height:1" aria-hidden="true">🛷</p>
     <h2>방 ${esc(room)}에 들어가는 중…</h2>
-    <p class="muted">${!online ? '서버에 연결하는 중이에요. 계속 안 되면 와이파이와 데이터를 바꿔서 다시 시도해 주세요.' : misses ? '방을 찾지 못하고 있어요. 방 번호가 맞는지, 진행자 화면이 켜져 있는지 확인해 주세요.' : '잠시만 기다려 주세요.'}</p>
+    <p class="muted">${!online ? '서버에 연결하는 중이에요. 와이파이에서 안 되면 와이파이를 끄고 데이터(LTE/5G)로 다시 시도해 주세요.' : misses ? '방을 찾지 못하고 있어요. 방 번호가 맞는지, 진행자 화면이 켜져 있는지 확인해 주세요.' : '잠시만 기다려 주세요.'}</p>
     <button class="ghost" data-act="leave">처음으로</button></div>`;
 }
 
@@ -558,7 +551,7 @@ function viewLobby() {
     <div class="card stack">
       <h2>참가자 ${ids.length}명</h2>
       ${chipList(ids, { host: !!H })}
-      ${H ? `<p class="small ${online ? 'green' : 'red'}">${online ? '서버 연결됨' : '서버 연결 중…'}</p>` : ''}
+      ${H ? `<p class="small ${online ? 'green' : 'red'}">중계 서버 ${conns.filter(x => x.up).length} / ${conns.length} 연결됨</p>` : ''}
       <p class="small muted">${H ? '이름이 같으면 신규전입자로 자동 연결돼요(노란색). 안 맞으면 이름을 눌러 바꿔 주세요. ✕는 내보내기예요.' : '진행자가 시작할 때까지 잠시만 기다려 주세요 ☕'}</p>
     </div>`;
 }
@@ -642,6 +635,7 @@ function viewFinal() {
 
 function render() {
   $('net').hidden = !room || online;
+  $('net').textContent = `서버에 연결하는 중… (0/${conns.length}) 계속 안 되면 와이파이를 끄고 데이터로 접속해 보세요`;
   let html, editor = false;
   if (!room) html = viewHome();
   else if (!S) html = viewFinding();
@@ -739,7 +733,7 @@ document.addEventListener('click', async e => {
   else if (act === 'create') { if (needName()) { hostCreate(); history.replaceState(null, '', '#' + room); } }
   else if (act === 'resume') { H = store.get('bq_host3'); if (H) { const p = H.players.find(p => p.id === me.pid); if (p) me.name = p.name; hostOpen(); history.replaceState(null, '', '#' + room); } }
   else if (act === 'leave') leaveRoom();
-  else if (act === 'rejoin') { force++; store.set('bq_force', force); sendJoin(); }
+  else if (act === 'rejoin') send({ t: 'join', name: me.name, force: true });
   else if (act === 'pick') pick(t.dataset.c);
   else if (act === 'copy') { try { await navigator.clipboard.writeText(joinUrl()); t.textContent = '복사했어요!'; } catch { $('linktext').hidden = false; } }
   else if (!H) return;
