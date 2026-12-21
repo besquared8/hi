@@ -185,7 +185,8 @@ div.opt { display: grid; place-items: center; }
 <script>
 'use strict';
 // ---------- config ----------
-const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+// The host and every player connect to all of these at once; the game works as long as one is reachable by both.
+const BROKERS = ['wss://mqtt.eclipseprojects.io/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
 const override = new URLSearchParams(location.search).get('broker'); // for local testing
 if (override) BROKERS.splice(0, BROKERS.length, override);
 const TOPIC = room => 'bq8-balance-quiz/v3/' + room;
@@ -220,8 +221,8 @@ let me = store.get('bq_me') || { pid: rid(), name: '' };
 store.set('bq_me', me);
 
 // ---------- runtime ----------
-let client = null, online = false;
-let room = null, brokerIdx = 0;
+let conns = [], online = false;   // one connection per relay
+let room = null;
 let S = null;           // latest public state (what everyone renders)
 let H = null;           // host-only authoritative state
 let choice = store.get('bq_choice') || {};   // {room, k, c}
@@ -248,7 +249,7 @@ function hostOpen() {
   renderEditor();
   $('spec').checked = !!(H.players.find(p => p.id === me.pid) || {}).spec;
   $('secs').value = H.secs;
-  connect(H.b, true);
+  connect(true);
   hostPublish();
   armHostTimer();
   try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch {}
@@ -304,7 +305,7 @@ function hostPublish() {
   H.v++;
   store.set('bq_host3', H);
   S = hostPublic();
-  if (client) client.publish(TOPIC(room) + '/state', JSON.stringify(S), { qos: 1, retain: true });
+  pub('/state', S, true);
   render();
 }
 function hostIn(pid, m) {
@@ -398,7 +399,7 @@ function hostLobby() {
 }
 function hostClose() {
   clearTimeout(hostTimer);
-  if (client) client.publish(TOPIC(room) + '/state', JSON.stringify({ phase: 'closed', room }), { qos: 1, retain: true });
+  pub('/state', { phase: 'closed', room }, true);
   store.del('bq_host3');
   H = null; S = null; room = null;
   setTimeout(() => { disconnect(); history.replaceState(null, '', location.pathname + location.search); render(); }, 400);
@@ -407,51 +408,50 @@ function hostClose() {
 // ================= NETWORK =================
 function disconnect() {
   clearTimeout(findTimer);
-  if (client) { try { client.end(true); } catch {} client = null; }
-  online = false;
+  for (const x of conns) { try { x.c.end(true); } catch {} }
+  conns = []; online = false;
 }
-function connect(idx, asHost) {
+function pub(sub, msg, retain) {
+  for (const x of conns) if (x.up) x.c.publish(TOPIC(room) + sub, JSON.stringify(msg), { qos: 1, retain: !!retain });
+}
+function connect(asHost) {
   disconnect();
-  brokerIdx = idx % BROKERS.length;
-  const c = client = mqtt.connect(BROKERS[brokerIdx], {
-    clientId: 'bq_' + me.pid + '_' + rid(), keepalive: 20, reconnectPeriod: 1500, connectTimeout: 7000, clean: true,
+  conns = BROKERS.map(url => {
+    const x = { up: false };
+    const c = x.c = mqtt.connect(url, { clientId: 'bq_' + me.pid + '_' + rid(), keepalive: 20, reconnectPeriod: 2000, connectTimeout: 8000, clean: true });
+    const live = () => conns.includes(x);
+    c.on('connect', () => {
+      if (!live()) return;
+      x.up = true; online = true;
+      if (asHost) {
+        c.subscribe(TOPIC(room) + '/in/+', { qos: 1 });
+        if (S) c.publish(TOPIC(room) + '/state', JSON.stringify(S), { qos: 1, retain: true });
+      } else {
+        c.subscribe(TOPIC(room) + '/state', { qos: 1 });
+        sync();
+      }
+      render();
+    });
+    c.on('close', () => { if (!live()) return; x.up = false; online = conns.some(y => y.up); render(); });
+    c.on('error', () => {});
+    c.on('message', (topic, payload) => {
+      if (!live()) return;
+      let m; try { m = JSON.parse(payload.toString()); } catch { return; }
+      if (asHost) return hostIn(topic.split('/').pop(), m);
+      if (!m || m.room !== room) return;
+      if (S && S.v !== undefined && m.v !== undefined && m.v <= S.v) return;   // same or older copy from another relay
+      clearTimeout(findTimer);
+      S = m;
+      if (S.phase === 'lobby') revealSeen = {};
+      sync(); render();
+    });
+    return x;
   });
-  let everConnected = false;
-  c.on('connect', () => {
-    if (c !== client) return;
-    online = true; everConnected = true;
-    if (asHost) {
-      c.subscribe(TOPIC(room) + '/in/+', { qos: 1 });
-      c.publish(TOPIC(room) + '/state', JSON.stringify(S), { qos: 1, retain: true });
-    } else {
-      c.subscribe(TOPIC(room) + '/state', { qos: 1 });
-      sync();
-    }
-    render();
-  });
-  c.on('close', () => { if (c === client) { online = false; render(); } });
-  c.on('error', () => {});
-  c.on('message', (topic, payload) => {
-    if (c !== client) return;
-    let m; try { m = JSON.parse(payload.toString()); } catch { return; }
-    if (asHost) return hostIn(topic.split('/').pop(), m);
-    if (!m || m.room !== room) return;
-    clearTimeout(findTimer);
-    S = m;
-    if (S.phase === 'lobby') revealSeen = {};
-    sync(); render();
-  });
-  if (asHost) {
-    // host could not reach this relay at all: move the room to the next one
-    findTimer = setTimeout(() => { if (!everConnected && BROKERS.length > 1) { H.b = (brokerIdx + 1) % BROKERS.length; connect(H.b, true); hostPublish(); } }, 8000);
-  } else {
-    // no room on this relay: try the next one
-    findTimer = setTimeout(() => { if (!S) { misses++; connect(brokerIdx + 1, false); render(); } }, 5000);
-  }
+  if (!asHost) findTimer = setTimeout(() => { if (!S) { misses = 1; render(); } }, 8000);
 }
 function send(m) {
   if (H) return hostIn(me.pid, m);
-  if (client && online) client.publish(TOPIC(room) + '/in/' + me.pid, JSON.stringify(m), { qos: 1 });
+  pub('/in/' + me.pid, m);
 }
 const qkey = () => S.si + '-' + S.qi;
 // players: make sure the host knows about me and my current answer
@@ -466,8 +466,8 @@ setInterval(sync, 2000);
 function joinRoom(code, b) {
   room = code; S = null; misses = 0;
   try { sessionStorage.setItem('bq_joined', code); } catch {}
-  history.replaceState(null, '', '#' + code + (b ? '-' + b : ''));
-  connect(b || 0, false);
+  history.replaceState(null, '', '#' + code);
+  connect(false);
   render();
 }
 function leaveRoom() {
@@ -486,7 +486,7 @@ function pick(c) {
 
 // ================= VIEWS =================
 const player = id => S.players.find(p => p.id === id);
-const joinUrl = () => location.origin + location.pathname + location.search + '#' + room + (S && S.b ? '-' + S.b : '');
+const joinUrl = () => location.origin + location.pathname + location.search + '#' + room;
 const isNc = p => p.nc >= 0;
 
 function viewHome() {
@@ -516,7 +516,7 @@ function viewFinding() {
   return `<div class="card stack center" style="margin-top:48px">
     <p style="font-size:48px;line-height:1" aria-hidden="true">🛷</p>
     <h2>방 ${esc(room)}에 들어가는 중…</h2>
-    <p class="muted">${misses >= 2 * BROKERS.length ? '방을 찾지 못하고 있어요. 방 번호가 맞는지, 진행자 화면이 켜져 있는지 확인해 주세요.' : '잠시만 기다려 주세요.'}</p>
+    <p class="muted">${!online ? '서버에 연결하는 중이에요. 와이파이에서 안 되면 와이파이를 끄고 데이터(LTE/5G)로 다시 시도해 주세요.' : misses ? '방을 찾지 못하고 있어요. 방 번호가 맞는지, 진행자 화면이 켜져 있는지 확인해 주세요.' : '잠시만 기다려 주세요.'}</p>
     <button class="ghost" data-act="leave">처음으로</button></div>`;
 }
 
@@ -551,6 +551,7 @@ function viewLobby() {
     <div class="card stack">
       <h2>참가자 ${ids.length}명</h2>
       ${chipList(ids, { host: !!H })}
+      ${H ? `<p class="small ${online ? 'green' : 'red'}">중계 서버 ${conns.filter(x => x.up).length} / ${conns.length} 연결됨</p>` : ''}
       <p class="small muted">${H ? '이름이 같으면 신규전입자로 자동 연결돼요(노란색). 안 맞으면 이름을 눌러 바꿔 주세요. ✕는 내보내기예요.' : '진행자가 시작할 때까지 잠시만 기다려 주세요 ☕'}</p>
     </div>`;
 }
@@ -634,6 +635,7 @@ function viewFinal() {
 
 function render() {
   $('net').hidden = !room || online;
+  $('net').textContent = `서버에 연결하는 중… (0/${conns.length}) 계속 안 되면 와이파이를 끄고 데이터로 접속해 보세요`;
   let html, editor = false;
   if (!room) html = viewHome();
   else if (!S) html = viewFinding();
